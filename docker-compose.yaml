@@ -27,6 +27,16 @@ services:
     networks:
       - backend-network
 
+  mailhog:
+    image: 'mailhog/mailhog:latest'
+    container_name: mailhog
+    expose:
+      - '1025'
+    ports:
+      - '8025:8025'
+    networks:
+      - backend-network
+
   user:
     build: ./ms-user
     container_name: user
@@ -34,13 +44,17 @@ services:
       - postgres
       - rabbitmq
     environment:
+      SERVER_PORT: 8082
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/montbank
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: montpass
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: guest
       SPRING_RABBITMQ_PASSWORD: guest
+      JWT_SECRET: montbank-dev-secret-key-local-only
+      JWT_EXPIRATION: 86400000
     expose:
       - '8082'
     networks:
@@ -53,13 +67,16 @@ services:
       - postgres
       - rabbitmq
     environment:
+      SERVER_PORT: 8083
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/montbank
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: montpass
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: guest
       SPRING_RABBITMQ_PASSWORD: guest
+      JWT_SECRET: montbank-dev-secret-key-local-only
     expose:
       - '8083'
     networks:
@@ -71,9 +88,12 @@ services:
     depends_on:
       - postgres
     environment:
+      SERVER_PORT: 8084
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/montbank
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: montpass
+      SPRING_JPA_HIBERNATE_DDL_AUTO: update
+      JWT_SECRET: montbank-dev-secret-key-local-only
     expose:
       - '8084'
     networks:
@@ -84,12 +104,20 @@ services:
     container_name: email
     depends_on:
       - rabbitmq
+      - mailhog
       - user
     environment:
+      SERVER_PORT: 8085
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_PORT: 5672
       SPRING_RABBITMQ_USERNAME: guest
       SPRING_RABBITMQ_PASSWORD: guest
+      SPRING_MAIL_HOST: mailhog
+      SPRING_MAIL_PORT: 1025
+      SPRING_MAIL_USERNAME: noreply@montbank.com
+      SPRING_MAIL_PASSWORD: ''
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH: 'false'
+      SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE: 'false'
     expose:
       - '8085'
     networks:
@@ -113,7 +141,7 @@ services:
     depends_on:
       - gateway
     ports:
-      - '8080:8080'
+      - '3000:8080'
     networks:
       - backend-network
 
