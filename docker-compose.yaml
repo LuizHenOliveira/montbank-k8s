@@ -39,6 +39,7 @@ services:
 
   user:
     build: ./ms-user
+    image: luihnoliv/montbank-user:1.0
     container_name: user
     depends_on:
       - postgres
@@ -62,6 +63,7 @@ services:
 
   transaction:
     build: ./ms-transaction
+    image: luihnoliv/montbank-transaction:1.0
     container_name: transaction
     depends_on:
       - postgres
@@ -84,6 +86,7 @@ services:
 
   cards:
     build: ./ms-cards
+    image: luihnoliv/montbank-cards:1.0
     container_name: cards
     depends_on:
       - postgres
@@ -101,6 +104,7 @@ services:
 
   email:
     build: ./ms-email
+    image: luihnoliv/montbank-email:1.0
     container_name: email
     depends_on:
       - rabbitmq
@@ -125,6 +129,7 @@ services:
 
   gateway:
     build: ./api-gateway
+    image: luihnoliv/montbank-gateway:1.0
     container_name: api-gateway
     depends_on:
       - user
@@ -137,6 +142,7 @@ services:
 
   frontend:
     build: ./frontend
+    image: luihnoliv/montbank-frontend:1.0
     container_name: frontend
     depends_on:
       - gateway
