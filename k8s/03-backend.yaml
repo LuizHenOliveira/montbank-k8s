@@ -1,0 +1,303 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user
+  namespace: montbank
+  labels: {app: user}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: user}
+  template:
+    metadata:
+      labels: {app: user}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor  # ignora nó caído
+          labelSelector:
+            matchLabels: {app: user}
+      tolerations:  # realoca em 30 s (padrão: 5 min)
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      containers:
+        - name: user
+          image: luihnoliv/montbank-user:1.1
+          ports:
+            - containerPort: 8082
+          envFrom:
+            - configMapRef: {name: montbank-config}
+          env:
+            - {name: SERVER_PORT, value: "8082"}
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: {secretKeyRef: {name: montbank-db-app, key: username}}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: montbank-db-app, key: password}}
+            - name: SPRING_RABBITMQ_USERNAME
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_USER}}
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_PASS}}
+            - name: JWT_SECRET
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 512Mi}
+          startupProbe:
+            tcpSocket: {port: 8082}
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: {port: 8082}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8082}
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: user
+  namespace: montbank
+spec:
+  selector: {app: user}
+  ports:
+    - {port: 8082, targetPort: 8082}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transaction
+  namespace: montbank
+  labels: {app: transaction}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: transaction}
+  template:
+    metadata:
+      labels: {app: transaction}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor  # ignora nó caído
+          labelSelector:
+            matchLabels: {app: transaction}
+      tolerations:  # realoca em 30 s (padrão: 5 min)
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      containers:
+        - name: transaction
+          image: luihnoliv/montbank-transaction:1.1
+          ports:
+            - containerPort: 8083
+          envFrom:
+            - configMapRef: {name: montbank-config}
+          env:
+            - {name: SERVER_PORT, value: "8083"}
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: {secretKeyRef: {name: montbank-db-app, key: username}}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: montbank-db-app, key: password}}
+            - name: SPRING_RABBITMQ_USERNAME
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_USER}}
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_PASS}}
+            - name: JWT_SECRET
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 512Mi}
+          startupProbe:
+            tcpSocket: {port: 8083}
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: {port: 8083}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8083}
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: transaction
+  namespace: montbank
+spec:
+  selector: {app: transaction}
+  ports:
+    - {port: 8083, targetPort: 8083}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cards
+  namespace: montbank
+  labels: {app: cards}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: cards}
+  template:
+    metadata:
+      labels: {app: cards}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor  # ignora nó caído
+          labelSelector:
+            matchLabels: {app: cards}
+      tolerations:  # realoca em 30 s (padrão: 5 min)
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      containers:
+        - name: cards
+          image: luihnoliv/montbank-cards:1.1
+          ports:
+            - containerPort: 8084
+          envFrom:
+            - configMapRef: {name: montbank-config}
+          env:
+            - {name: SERVER_PORT, value: "8084"}
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: {secretKeyRef: {name: montbank-db-app, key: username}}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: montbank-db-app, key: password}}
+            - name: JWT_SECRET
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 512Mi}
+          startupProbe:
+            tcpSocket: {port: 8084}
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: {port: 8084}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8084}
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cards
+  namespace: montbank
+spec:
+  selector: {app: cards}
+  ports:
+    - {port: 8084, targetPort: 8084}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: email
+  namespace: montbank
+  labels: {app: email}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: email}
+  template:
+    metadata:
+      labels: {app: email}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor  # ignora nó caído
+          labelSelector:
+            matchLabels: {app: email}
+      tolerations:  # realoca em 30 s (padrão: 5 min)
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      containers:
+        - name: email
+          image: luihnoliv/montbank-email:1.1
+          # sem servidor web, só consome a fila: sem porta e sem probes
+          envFrom:
+            - configMapRef: {name: montbank-config}
+          env:
+            - {name: SERVER_PORT, value: "8085"}
+            - name: SPRING_RABBITMQ_USERNAME
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_USER}}
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_PASS}}
+            - {name: SPRING_MAIL_HOST, value: mailhog}
+            - {name: SPRING_MAIL_PORT, value: "1025"}
+            - {name: SPRING_MAIL_USERNAME, value: noreply@montbank.com}
+            - {name: SPRING_MAIL_PASSWORD, value: ""}
+            - {name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH, value: "false"}
+            - {name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE, value: "false"}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 512Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: montbank
+  labels: {app: gateway}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor  # ignora nó caído
+          labelSelector:
+            matchLabels: {app: gateway}
+      tolerations:  # realoca em 30 s (padrão: 5 min)
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      containers:
+        - name: gateway
+          image: luihnoliv/montbank-gateway:1.1
+          ports:
+            - containerPort: 8081
+          env:
+            - {name: JAVA_TOOL_OPTIONS, valueFrom: {configMapKeyRef: {name: montbank-config, key: JAVA_TOOL_OPTIONS}}}
+            - {name: SERVER_PORT, value: "8081"}
+          resources:
+            requests: {cpu: 100m, memory: 384Mi}
+            limits: {memory: 512Mi}
+          startupProbe:
+            tcpSocket: {port: 8081}
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket: {port: 8081}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 8081}
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: montbank
+spec:
+  selector: {app: gateway}
+  ports:
+    - {port: 8081, targetPort: 8081}

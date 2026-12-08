@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: montbank-config
+  namespace: montbank
+data:
+  SPRING_DATASOURCE_URL: jdbc:postgresql://montbank-db-rw:5432/montbank  # -rw = primário
+  SPRING_JPA_HIBERNATE_DDL_AUTO: update
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_PORT: "5672"
+  JWT_EXPIRATION: "86400000"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: montbank-secrets
+  namespace: montbank
+type: Opaque
+stringData:
+  RABBITMQ_USER: guest
+  RABBITMQ_PASS: guest
+  JWT_SECRET: montbank-dev-secret-key-local-only

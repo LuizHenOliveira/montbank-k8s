@@ -1,0 +1,49 @@
+# requer o operator CloudNativePG:
+# kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: montbank
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: montbank-db-app
+  namespace: montbank
+type: kubernetes.io/basic-auth
+stringData:
+  username: montbank
+  password: montpass
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: montbank-db
+  namespace: montbank
+spec:
+  instances: 3
+  primaryUpdateStrategy: unsupervised
+  postgresql:
+    synchronous:  # 1 réplica síncrona
+      method: any
+      number: 1
+      dataDurability: required
+  bootstrap:
+    initdb:
+      database: montbank
+      owner: montbank
+      secret:
+        name: montbank-db-app
+  storage:
+    size: 1Gi
+    storageClass: local-path
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
