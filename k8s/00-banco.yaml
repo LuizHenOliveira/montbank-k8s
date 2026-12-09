@@ -1,5 +1,5 @@
-# requer o operator CloudNativePG:
-# kubectl apply --server-side -f https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml
+# requer o operator CloudNativePG (cópia local, funciona offline):
+# kubectl apply --server-side -f k8s/offline/cnpg-1.30.2.yaml
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -22,6 +22,7 @@ metadata:
   namespace: montbank
 spec:
   instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie  # fixa, pra conferir offline (pre-pull.sh --check)
   primaryUpdateStrategy: unsupervised
   postgresql:
     synchronous:  # 1 réplica síncrona
