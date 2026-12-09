@@ -18,6 +18,7 @@ IMAGES=(
   "docker.io/library/rabbitmq:3-management"
   "docker.io/mailhog/mailhog:v1.0.1"
   "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2"
+  "ghcr.io/kube-vip/kube-vip:v1.3.2"
 )
 
 # imagem do postgres quem escolhe é o operator

@@ -17,6 +17,7 @@ spec:
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: DoNotSchedule
           nodeTaintsPolicy: Honor  # ignora nó caído
+          matchLabelKeys: [pod-template-hash]  # conta só os pods da versão nova do rollout
           labelSelector:
             matchLabels: {app: frontend}
       tolerations:  # realoca em 30 s (padrão: 5 min)

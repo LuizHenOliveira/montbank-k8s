@@ -1,0 +1,118 @@
+# ============================================================
+#  IP VIRTUAL (VIP) DO CLUSTER
+#  Pra trocar: mudar "address" abaixo, aplicar e rodar
+#    kubectl -n kube-system rollout restart daemonset kube-vip
+#  O IP tem que estar livre na rede e fora da faixa do DHCP.
+# ============================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kube-vip-config
+  namespace: kube-system
+data:
+  address: "192.168.1.200"
+  vip_interface: "enp0s3"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kube-vip
+  namespace: kube-system
+---
+# permissões do rbac.yaml oficial do kube-vip
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: system:kube-vip-role
+rules:
+  - apiGroups: [""]
+    resources: ["services/status"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["services", "endpoints"]
+    verbs: ["list", "get", "watch", "update"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list", "get", "watch", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["list", "get", "watch", "update", "create"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "get", "watch", "update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: system:kube-vip-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kube-vip-role
+subjects:
+  - kind: ServiceAccount
+    name: kube-vip
+    namespace: kube-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kube-vip
+  namespace: kube-system
+  labels: {app: kube-vip}
+spec:
+  selector:
+    matchLabels: {app: kube-vip}
+  template:
+    metadata:
+      labels: {app: kube-vip}
+    spec:
+      serviceAccountName: kube-vip
+      hostNetwork: true  # o VIP é colocado na placa do próprio nó
+      priorityClassName: system-node-critical  # não ser despejado por falta de memória
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: Exists}
+      tolerations:
+        - {effect: NoSchedule, operator: Exists}
+        - {effect: NoExecute, operator: Exists}
+      containers:
+        - name: kube-vip
+          image: ghcr.io/kube-vip/kube-vip:v1.3.2
+          imagePullPolicy: IfNotPresent
+          args: ["manager"]
+          env:
+            # fala com o apiserver do próprio nó (hostNetwork), não com o Service 10.43.0.1,
+            # que continua mandando chamadas pro nó morto (ver README)
+            - {name: KUBERNETES_SERVICE_HOST, value: "127.0.0.1"}
+            - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
+            - name: address
+              valueFrom: {configMapKeyRef: {name: kube-vip-config, key: address}}
+            - name: vip_interface
+              valueFrom: {configMapKeyRef: {name: kube-vip-config, key: vip_interface}}
+            - {name: vip_arp, value: "true"}
+            - {name: port, value: "6443"}
+            # cp_enable: um VIP fixo, com eleição de líder (lease plndr-cp-lock)
+            - {name: cp_enable, value: "true"}
+            - {name: cp_namespace, value: kube-system}
+            - {name: svc_enable, value: "false"}
+            - {name: vip_leaderelection, value: "true"}
+            # em segundos. Padrão 15/10/2: ~16 s fora. 5/3/1: ~9 s, mas trocou de líder à toa. 10/6/2: ~12 s, estável
+            - {name: vip_leaseduration, value: "10"}
+            - {name: vip_renewdeadline, value: "6"}
+            - {name: vip_retryperiod, value: "2"}
+            - name: vip_nodename
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "NET_RAW"]
+              drop: ["ALL"]

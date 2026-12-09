@@ -4,7 +4,14 @@ metadata:
   name: montbank-config
   namespace: montbank
 data:
-  SPRING_DATASOURCE_URL: jdbc:postgresql://montbank-db-rw:5432/montbank  # -rw = primário
+  # -rw = primário. Timeouts do driver em segundos (valores explicados no README)
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://montbank-db-rw:5432/montbank?connectTimeout=5&socketTimeout=15&tcpKeepAlive=true"
+  # Hikari, em ms: descarta rápido as conexões mortas pro primário antigo após failover
+  SPRING_DATASOURCE_HIKARI_KEEPALIVETIME: "30000"
+  SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT: "10000"
+  SPRING_DATASOURCE_HIKARI_VALIDATIONTIMEOUT: "2000"
+  SPRING_DATASOURCE_HIKARI_MAXLIFETIME: "300000"
+  SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "5"
   SPRING_JPA_HIBERNATE_DDL_AUTO: update
   SPRING_RABBITMQ_HOST: rabbitmq
   SPRING_RABBITMQ_PORT: "5672"
