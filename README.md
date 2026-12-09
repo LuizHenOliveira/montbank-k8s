@@ -476,13 +476,19 @@ Na apresentação, cada integrante executa uma VM no próprio notebook, em rede 
 
 As VMs atuais (`k8s-1`, `k8s-2`, `k8s-3`) são preservadas como backup. Nenhum passo abaixo apaga ou altera essas VMs: tudo que é destrutivo acontece no clone. **A ordem importa.**
 
-1. **Atualizar a `k8s/` na `k8s-3`** (cluster ligado, com internet). O `.ova` leva a pasta do repositório que estiver na VM, então ela precisa ter os scripts novos. Depois de as alterações estarem no GitHub (branch `dev`), na `k8s-3`:
+1. **Trazer o repositório para a `k8s-3`** (cluster ligado, com internet). O `.ova` leva o repositório que estiver na VM em `~/montbank-k8s`, então ele precisa estar na versão atual da branch `dev` (com as alterações já enviadas ao GitHub). Na `k8s-3`:
    ```bash
-   cd ~/montbank-k8s          # pasta do repositório na VM
-   git pull
+   cd ~
+   if [ -d montbank-k8s ]; then
+     git -C montbank-k8s pull                 # já clonado: atualiza
+   else
+     git clone -b dev https://github.com/LuizHenOliveira/montbank-k8s.git   # primeira vez
+   fi
+   cd ~/montbank-k8s
    sudo bash k8s/pre-pull.sh          # baixa o que faltar
    sudo bash k8s/pre-pull.sh --check  # deve terminar com "todas as N imagens estão no nó"
    ```
+   Se o `git` não estiver instalado: `sudo apt install -y git`. O clone via git também garante que os scripts chegam com final de linha LF. Copiados do Windows com `scp`, eles podem vir com CRLF e falhar no bash.
    O `--check` precisa do cluster rodando, porque lê dos manifests do k3s a lista das imagens do sistema (CoreDNS, local-path, metrics-server, pause).
 2. **Desligar a `k8s-3`**: `sudo poweroff`. As outras duas podem continuar ligadas.
 3. **Clone completo.** No VirtualBox: `k8s-3` → Clonar.
@@ -492,10 +498,12 @@ As VMs atuais (`k8s-1`, `k8s-2`, `k8s-3`) são preservadas como backup. Nenhum p
 4. **Desconectar o cabo do clone antes de ligá-lo**: Configurações → Rede → Avançado → desmarcar **Cabo conectado**. O clone liga com o k3s e a identidade do etcd da `k8s-3` e, com rede, tentaria entrar no cluster de backup.
 5. **Ligar o clone e limpar.** No console da VM:
    ```bash
+   rm -rf ~/k8s                       # cópia antiga feita com scp, para não ser usada por engano
    cd ~/montbank-k8s
    sudo bash k8s/limpar-modelo.sh     # pede para digitar LIMPAR
    sudo poweroff
    ```
+   O `rm -rf ~/k8s` é feito no clone, não na `k8s-3`, que continua com a cópia antiga como estava.
    O script para o k3s e o desabilita no boot. Ele apaga o estado do cluster (etcd, certificados, token, volumes do local-path, kubeconfig, `config.yaml` e node-password), mas mantém o binário do k3s e as imagens do containerd. Também zera o `machine-id` e apaga as chaves SSH, para que cada VM importada gere as suas no primeiro boot.
 6. **Reconectar o cabo** (marcar **Cabo conectado** de novo). Essa configuração vai junto no `.ova`.
 7. **Exportar.** Arquivo → Exportar appliance → `montbank-modelo`, com política de MAC **remover todos os endereços MAC**. O resultado é um único `montbank-modelo.ova`, que é copiado para os notebooks (por exemplo, em um pen drive).
@@ -537,7 +545,7 @@ O `setup-no.sh` recusa um VIP fora da rede do nó. **Hotspot de iPhone** usa a r
 
 ### 4. Rodando o setup
 
-Na pasta do repositório, em cada VM. **Um nó por vez, nesta ordem**, porque o etcd não aceita bem dois nós entrando ao mesmo tempo:
+Em cada VM, na pasta do repositório (`cd ~/montbank-k8s`). **Um nó por vez, nesta ordem**, porque o etcd não aceita bem dois nós entrando ao mesmo tempo:
 
 | Ordem | Onde | Comando | Esperar até aparecer |
 |-------|------|---------|----------------------|
