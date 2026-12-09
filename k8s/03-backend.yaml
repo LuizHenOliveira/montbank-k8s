@@ -43,7 +43,7 @@ spec:
             - name: JWT_SECRET
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
           resources:
-            requests: {cpu: 100m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 384Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8082}
@@ -111,7 +111,7 @@ spec:
             - name: JWT_SECRET
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
           resources:
-            requests: {cpu: 100m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 384Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8083}
@@ -175,7 +175,7 @@ spec:
             - name: JWT_SECRET
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
           resources:
-            requests: {cpu: 100m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 384Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8084}
@@ -242,7 +242,7 @@ spec:
             - {name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH, value: "false"}
             - {name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE, value: "false"}
           resources:
-            requests: {cpu: 100m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 384Mi}
             limits: {memory: 512Mi}
 ---
 apiVersion: apps/v1
@@ -278,7 +278,7 @@ spec:
             - {name: JAVA_TOOL_OPTIONS, valueFrom: {configMapKeyRef: {name: montbank-config, key: JAVA_TOOL_OPTIONS}}}
             - {name: SERVER_PORT, value: "8081"}
           resources:
-            requests: {cpu: 100m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 384Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8081}

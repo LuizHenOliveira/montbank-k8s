@@ -160,6 +160,30 @@ Acesso, pelo IP de **qualquer** nó:
 | `ha-cluster.sh`    | deixa o CoreDNS com 3 réplicas e o operator do CNPG com 2 |
 | `pre-pull.sh`      | baixa todas as imagens no nó |
 
+### Preparando os nós
+
+> Isso vai ser simplificado: a ideia é ter uma VM modelo (`.ova`) pronta pra importar.
+
+- **3 VMs Ubuntu Server** no VirtualBox, **4 GB de RAM** cada, rede em **bridge** (cada VM ganha um IP da rede local, como se fosse outro PC).
+- **Hostname e machine-id diferentes em cada VM.** O k3s usa o hostname como nome do nó, e VMs com o mesmo machine-id podem receber o mesmo IP do DHCP. Se clonar uma VM, trocar os dois no clone e reiniciar:
+  ```bash
+  sudo hostnamectl set-hostname k8s-2
+  sudo rm -f /etc/machine-id /var/lib/dbus/machine-id
+  sudo systemd-machine-id-setup
+  sudo reboot
+  ```
+- **Conferir o nome da placa de rede** com `ip a`. Nas nossas VMs é `enp0s3`, e esse nome vai no `--flannel-iface` da instalação do k3s.
+- **Windows com Hyper-V ligado** (WSL2, Docker Desktop): o VirtualBox roda por cima do Hyper-V. Nesse caso, o que funcionou pra gente foi **1 CPU** por VM e a interface de paravirtualização **Default** (Configurações → Sistema → Aceleração, ou `VBoxManage modifyvm <vm> --cpus 1 --paravirtprovider default`).
+
+### Partindo do cluster do tutorial
+
+O tutorial do professor já cria os 3 nós como server. Nesse caso não precisa reinstalar o k3s: só apagar os apps do tutorial e seguir a partir do **passo 2** de "Subindo do zero".
+
+```bash
+kubectl delete deployment,service hello-app contador-app
+kubectl delete pvc contador-data
+```
+
 ### Subindo do zero
 
 1. **k3s.** No primeiro nó:
@@ -191,12 +215,26 @@ Acesso, pelo IP de **qualquer** nó:
    sudo bash k8s/pre-pull.sh
    ```
 
+### kubectl sem sudo
+
+O arquivo de acesso do k3s (`/etc/rancher/k3s/k3s.yaml`) só é legível pelo root. Pra usar `kubectl` sem `sudo`, rodar em cada nó:
+
+```bash
+mkdir -p ~/.kube
+sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config
+sudo chown $USER:$USER ~/.kube/config
+echo 'export KUBECONFIG=~/.kube/config' >> ~/.bashrc
+source ~/.bashrc
+```
+
+Os scripts da `k8s/` continuam precisando de `sudo`.
+
 ### Como ele aguenta a queda de um nó
 
 - **Réplicas espalhadas.** Os serviços com 2 réplicas usam `topologySpreadConstraints` com `DoNotSchedule`, então nunca ficam as duas no mesmo nó. `nodeTaintsPolicy: Honor` faz o nó caído não contar nessa conta.
 - **Realocação rápida.** Por padrão, o Kubernetes espera 5 min pra tirar os pods de um nó que sumiu. Todos os nossos Deployments têm `tolerations` de 30 s.
 - **Banco.** O CloudNativePG mantém 1 primário e 2 réplicas, uma por nó. Se o primário cai, uma réplica é promovida, e o Service `montbank-db-rw` (que os serviços usam) passa a apontar pra ela. Com 1 réplica síncrona, nenhuma transação confirmada se perde no failover.
-- **CoreDNS e operator do CNPG.** O k3s sobe o CoreDNS com 1 réplica, e o operator do CNPG também vem com 1. Se o nó deles cai, o DNS do cluster para e o failover do banco não acontece, até eles voltarem (~5 min). O `ha-cluster.sh` resolve isso. O arquivo `coredns.yaml.skip` que ele cria impede o k3s de desfazer a mudança ao reiniciar.
+- **CoreDNS e operator do CNPG.** O k3s sobe o CoreDNS com 1 réplica, e o operator do CNPG também vem com 1. Se o nó deles cai, o DNS do cluster para e o failover do banco não acontece, até eles voltarem (~5 min). O `ha-cluster.sh` resolve isso. Ele deixa 3 réplicas do CoreDNS e 2 do operator, com `podAntiAffinity` obrigatória por nó: nunca ficam 2 no mesmo nó, e durante uma queda a réplica que sobra fica `Pending` até o nó voltar. O arquivo `coredns.yaml.skip` que ele cria impede o k3s de desfazer a mudança ao reiniciar.
 - **Imagens já baixadas.** O `pre-pull.sh` evita que um pod recriado em outro nó tenha que baixar a imagem (o frontend tem ~850 MB) no meio da demo.
 
 Pra testar, desligar uma VM e acompanhar:
@@ -207,7 +245,25 @@ sudo kubectl get pods -n montbank -o wide -w              # em outro nó
 sudo kubectl get cluster -n montbank                      # quem é o primário
 ```
 
-O nó leva ~40–50 s pra ser marcado `NotReady`, e então os pods saem dele em 30 s. Nesse intervalo, parte das requisições pode falhar. Esses tempos são estimativa, ainda não cronometramos.
+**Depois que o nó volta, os pods do app não voltam sozinhos pra ele.** Os que foram recriados continuam nos outros nós. Pra reequilibrar:
+
+```bash
+kubectl rollout restart deployment -n montbank
+```
+
+### Resultados do teste de queda (08/12/2026)
+
+| Teste | Resultado |
+|-------|-----------|
+| Derrubar o `k8s-2` (sem o primário do banco) | **0 s** fora do ar, nenhum pod `Pending` |
+| Derrubar o `k8s-1` (com o primário do banco) | **~4 s** fora do ar. O CNPG promoveu outra instância sozinho, e nenhuma transação foi perdida |
+| `kubectl rollout restart` com as probes antigas do frontend (`tcpSocket`) | **~30 s** fora do ar |
+| Rolling update do frontend com as probes novas (`httpGet`) | **0 s** fora do ar |
+
+O que deu errado no caminho:
+
+- **A primeira tentativa de derrubar um nó falhou.** Os pods ficaram `Pending` por falta de CPU reservável: os requests eram de 100m, e as VMs têm 1 CPU (o `k8s-1` estava com 100% da CPU reservada e o `k8s-3` com 95%). Os pods usam ~2m de verdade, então baixamos os requests (25m nos serviços, 10m no MailHog, 50m no Postgres).
+- **O frontend ficou ~30 s fora no `rollout restart`.** O dev server do React abre a porta antes de terminar de compilar, e a probe `tcpSocket` liberava tráfego pro pod novo cedo demais. Trocamos as probes do frontend por `httpGet` em `/`. Depois disso, o rolling update dos 2 pods do frontend deu **0 s** fora do ar.
 
 ### Decisões e cuidados
 
@@ -217,7 +273,8 @@ O nó leva ~40–50 s pra ser marcado `NotReady`, e então os pods saem dele em 
 - **JVM:** `-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k`, pra caber nos nós com pouca memória.
 - **O `email` não tem probes nem porta.** O ms-email não tem servidor web, só consome a fila, então uma probe na 8085 sempre falharia.
 - **O `email` pode ter 2 réplicas** porque consome uma fila com nome fixo (`email.sender.queue`). As duas réplicas dividem as mensagens, e cada e-mail sai uma vez só.
-- **Probes são `tcpSocket`.** Nenhum serviço tem o actuator, então a probe só confere se a porta abriu.
+- **Probes dos serviços Java são `tcpSocket`.** Nenhum serviço tem o actuator, então a probe só confere se a porta abriu. O frontend usa `httpGet` em `/`, porque a porta dele abre antes de o site estar pronto.
+- **Requests de CPU baixos** (25m nos serviços, 10m no MailHog, 50m no Postgres) e sem limit de CPU. As VMs têm só 1 CPU e os pods usam ~2m. Com requests mais altos, não sobra CPU reservável pra recriar os pods quando um nó cai.
 
 ### Limitações conhecidas
 
@@ -237,7 +294,7 @@ O nó leva ~40–50 s pra ser marcado `NotReady`, e então os pods saem dele em 
 - [x] Banco replicado com CloudNativePG
 - [x] Manifests com réplicas, probes, limites de memória e espalhamento por nó
 - [x] Aplicar e validar no cluster a versão atual dos manifests e dos scripts `ha-cluster.sh` e `pre-pull.sh`
-- [ ] Testar a queda de um nó: cronometrar e medir a memória com `kubectl top nodes`
+- [x] Testar a queda de um nó (ver [resultados](#resultados-do-teste-de-queda-08122026))
 - [ ] Levar o cluster pros notebooks (um nó por integrante, rede em bridge)
 - [ ] IP virtual (kube-vip)
 - [ ] Frontend com build estático (nginx)

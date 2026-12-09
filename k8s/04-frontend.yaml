@@ -28,15 +28,23 @@ spec:
           ports:
             - containerPort: 8080
           resources:
-            requests: {cpu: 100m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 384Mi}
             limits: {memory: 1Gi}
+          # httpGet: a porta abre antes do dev server terminar de compilar
           startupProbe:
-            tcpSocket: {port: 8080}
+            httpGet: {path: /, port: 8080}
+            timeoutSeconds: 3
             periodSeconds: 10
             failureThreshold: 30
           readinessProbe:
-            tcpSocket: {port: 8080}
+            httpGet: {path: /, port: 8080}
+            timeoutSeconds: 3
             periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: 8080}
+            timeoutSeconds: 3
+            periodSeconds: 10
+            failureThreshold: 3
 ---
 apiVersion: v1
 kind: Service
