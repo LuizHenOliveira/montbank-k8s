@@ -157,6 +157,8 @@ systemctl start k3s
 node_ready() { $KUBECTL get node "$NAME" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' | grep -qx True; }
 wait_for 900 "esperando $NAME ficar Ready" node_ready || die "$NAME não ficou Ready em 15 min. Ver: sudo journalctl -u k3s -n 50"
 echo "   $NAME Ready"
+# só visual: ROLES "control-plane,etcd,worker" no kubectl get nodes (o kubelet não pode se dar esse label)
+$KUBECTL label node "$NAME" node-role.kubernetes.io/worker=true --overwrite >/dev/null
 
 # só depois que o CoreDNS existe: com o .skip antes, o k3s nunca criaria o CoreDNS
 coredns_exists() { $KUBECTL -n kube-system get deployment coredns; }

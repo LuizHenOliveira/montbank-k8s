@@ -393,6 +393,8 @@ Indisponibilidade medida com requisições a cada 1 s a partir de uma máquina f
 | 09/12 | Queda do nó com o primário do banco, pool ajustado | Login restabelecido **sozinho em ~60–90 s**, sem reinício |
 | 09/12 | `rollout restart` sem `matchLabelKeys` | As 2 réplicas do `cards` ficaram no mesmo nó ([problema 4](#4-réplicas-no-mesmo-nó-após-o-rollout-restart)) |
 | 09/12 | `rollout restart` com `matchLabelKeys` | Todas as réplicas em nós diferentes |
+| 09/12 | VM modelo importada 3 vezes no desktop, MontBank aplicado com só o nó 1 pronto | Aplicação funcionando pelo VIP, mas as 2 réplicas de `user`, `transaction`, `cards` e `email` no nó 1, e o `ha-cluster.sh` parado por tempo limite no rollout do CoreDNS ([problema 7](#7-réplicas-concentradas-no-nó-1-e-tempo-limite-do-coredns-no-setup)) |
+| 09/12 | Mesmas VMs refeitas com `--refazer`, MontBank aplicado depois dos 3 nós prontos | Nó 1 concluído sem erro, rollout do CoreDNS dentro do tempo, réplicas em nós diferentes desde a criação, `kubectl` sem aviso de permissão |
 
 ### Problemas encontrados e correções
 
@@ -438,6 +440,14 @@ Correção: `KUBERNETES_SERVICE_HOST=127.0.0.1` e `KUBERNETES_SERVICE_PORT=6443`
 Com o lease 5/3/1, quando o nó derrubado voltou, o VIP mudou de nó sozinho cerca de 70 s depois, sem que nenhum nó tivesse falhado. A causa provável é a lentidão do etcd ao sincronizar o membro que retornou: a renovação do lease passou dos 3 s do `vip_renewdeadline`, e o líder abriu mão do VIP.
 
 Correção: lease 10/6/2, como meio-termo entre a migração rápida (5/3/1) e a estabilidade do padrão (15/10/2). O `vip_renewdeadline` de 6 s tolera o dobro da latência de renovação. Resultado: migração em **~12 s** na queda do líder (`k8s-3`) e nenhuma troca de líder no retorno do nó (`leaseTransitions` estável em 11 por 5 min, sem falhas no monitor).
+
+#### 7. Réplicas concentradas no nó 1 e tempo limite do CoreDNS no setup
+
+No primeiro teste da VM modelo, o `setup-no.sh` aplicava o MontBank no nó 1 logo após o k3s subir, antes da entrada dos nós 2 e 3. Com um único nó, o `topologySpreadConstraints` só enxerga um domínio: as 2 réplicas de `user`, `transaction`, `cards` e `email` foram agendadas no nó 1 e lá permaneceram, sobrecarregando-o no início. Em seguida, com as 3 VMs de 1 CPU iniciando todos os pods ao mesmo tempo, o rollout do CoreDNS excedeu os 180 s do `ha-cluster.sh`, e o setup do nó 1 terminou com erro, embora o rollout tenha concluído sozinho depois.
+
+Correção: o nó 1 passou a esperar os 3 nós `Ready`, executar o `ha-cluster.sh` e só então aplicar a `k8s/`. O `ha-cluster.sh` espera até 600 s pelos rollouts e, se o tempo esgotar, apenas avisa. Resultado: setup concluído sem erro e réplicas em nós diferentes desde a criação, sem necessidade de `rollout restart`.
+
+No mesmo teste, todo comando `kubectl` exibia `WARN open /etc/rancher/k3s/config.yaml: permission denied`: o `kubectl` do k3s é o próprio binário `k3s` e lê o `config.yaml`, que era restrito ao root por conter o token. O token passou para `/etc/rancher/k3s/cluster-token` (restrito ao root, referenciado por `token-file`), e o `config.yaml` passou a ter permissão 644.
 
 ### Decisões e cuidados
 
@@ -565,7 +575,9 @@ O que o script faz:
   - `write-kubeconfig-mode: "0644"`, para usar `kubectl` sem `sudo`;
   - Traefik e servicelb desabilitados, porque não são usados e economizam memória;
   - `cluster-init` no nó 1, ou `server: https://<nó-1>:6443` nos outros.
-- Sobe o k3s offline e espera o nó ficar `Ready`. Depois cria o `coredns.yaml.skip`, que só pode ser criado depois que o CoreDNS existe.
+- Sobe o k3s offline e espera o nó ficar `Ready`. Em seguida:
+  - aplica no próprio nó o label `node-role.kubernetes.io/worker=true`. O efeito é só visual: o `kubectl get nodes` passa a mostrar os papéis `control-plane,etcd,worker`, deixando explícito que os servers também executam a aplicação. O label não altera o agendamento;
+  - cria o `coredns.yaml.skip`, que só pode ser criado depois que o CoreDNS existe.
 - Só no nó 1: grava o VIP e a placa no `05-vip.yaml` e aplica o operator do CNPG do arquivo local. Depois espera os 3 nós ficarem `Ready`, roda o `ha-cluster.sh` e só então aplica a `k8s/`. A espera evita dois problemas:
   - com um único nó, o `topologySpreadConstraints` só enxerga um domínio, e as 2 réplicas de cada serviço ficariam no nó 1 (e lá continuariam depois da entrada dos outros);
   - com tudo subindo ao mesmo tempo em VMs de 1 CPU, o rollout do CoreDNS passava do tempo limite.
@@ -675,7 +687,7 @@ O comportamento esperado de um cluster de 3 nós é tolerar **uma** falha. Com d
 - [x] IP virtual com kube-vip: migração em ~12 s, estável no retorno de um nó (lease 10/6/2)
 - [x] Pool de conexões resiliente ao failover do banco
 - [x] Espalhamento de réplicas preservado após `rollout restart` (`matchLabelKeys`)
-- [ ] VM modelo (`.ova`) com setup offline: scripts prontos (`limpar-modelo.sh`, `setup-no.sh`, `status.sh`), falta gerar o `.ova` e testar no desktop
+- [x] VM modelo (`.ova`) com setup offline (`limpar-modelo.sh`, `setup-no.sh`, `status.sh`), testada no desktop com 3 importações
 - [ ] Levar o cluster para os notebooks (um nó por integrante, rede em bridge) e testar o VIP no hotspot
 - [ ] Frontend com build estático (nginx)
 
