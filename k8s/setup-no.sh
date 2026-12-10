@@ -139,6 +139,12 @@ mkdir -p /etc/rancher/k3s
   echo "disable:"
   echo "  - traefik"
   echo "  - servicelb"
+  # Wi-Fi: o etcd padrão (100 ms / 1 s) troca de líder a cada engasgo da rede
+  echo "etcd-arg:"
+  echo '  - "heartbeat-interval=500"'
+  echo '  - "election-timeout=5000"'
+  echo "kube-controller-manager-arg:"
+  echo '  - "node-monitor-grace-period=60s"'
   if (( N == 1 )); then echo "cluster-init: true"; else echo "server: https://$NO1:6443"; fi
 } > /etc/rancher/k3s/config.yaml
 chmod 600 "$TOKEN_FILE"

@@ -103,9 +103,9 @@ spec:
             - {name: cp_namespace, value: kube-system}
             - {name: svc_enable, value: "false"}
             - {name: vip_leaderelection, value: "true"}
-            # em segundos. Padrão 15/10/2: ~16 s fora. 5/3/1: ~9 s, mas trocou de líder à toa. 10/6/2: ~12 s, estável
-            - {name: vip_leaseduration, value: "10"}
-            - {name: vip_renewdeadline, value: "6"}
+            # em segundos. 15/10/2 (padrão): ~16 s fora. 10/6/2: ~12 s, mas instável no Wi-Fi. 5/3/1: troca à toa
+            - {name: vip_leaseduration, value: "15"}
+            - {name: vip_renewdeadline, value: "10"}
             - {name: vip_retryperiod, value: "2"}
             - name: vip_nodename
               valueFrom: {fieldRef: {fieldPath: spec.nodeName}}

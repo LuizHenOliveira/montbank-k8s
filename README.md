@@ -259,17 +259,17 @@ Sem um IP virtual, o cliente acessa o IP de um nó específico e perde o acesso 
 |-----------|-------|------------|
 | Imagem | `ghcr.io/kube-vip/kube-vip:v1.3.2` | Tag fixa; incluída no `pre-pull.sh` |
 | VIP / interface | `192.168.1.200` / `enp0s3` | ConfigMap `kube-vip-config`, no topo do arquivo |
-| `vip_leaseduration` | 10 s | Padrão: 15 s |
-| `vip_renewdeadline` | 6 s | Padrão: 10 s |
+| `vip_leaseduration` | 15 s | Padrão |
+| `vip_renewdeadline` | 10 s | Padrão |
 | `vip_retryperiod` | 2 s | Padrão: 2 s |
 
-Os valores são um meio-termo entre os testados:
+Os valores são os padrões do kube-vip. O meio-termo 10/6/2 foi usado no desktop, mas voltou ao padrão na rede Wi-Fi ([problema 8](#8-nós-lentos-para-entrar-e-caindo-na-rede-wi-fi)):
 
 | Lease (duração/renovação/retry) | Migração na queda do líder | Troca de líder sem falha real |
 |---------------------------------|----------------------------|-------------------------------|
-| 15/10/2 (padrão) | ~16 s | não observada |
+| 15/10/2 (padrão, atual) | ~16 s | não observada |
 | 5/3/1 | ~9 s | **sim**: ~70 s após a volta de um nó ([problema 6](#6-troca-do-vip-sem-falha-real-com-lease-de-5-s)) |
-| 10/6/2 (atual) | **~12 s** | não observada (5 min após a volta do nó) |
+| 10/6/2 | **~12 s** | não observada no desktop (5 min após a volta do nó) |
 
 Quanto menor o lease, mais rápida a migração, mas maior o risco de o líder perder o VIP sem ter falhado, caso a renovação demore mais que o `vip_renewdeadline` (CPU saturada, etcd ou API lentos). O contador abaixo deve permanecer estável quando nenhum nó é derrubado ou religado:
 
@@ -449,6 +449,27 @@ Correção: o nó 1 passou a esperar os 3 nós `Ready`, executar o `ha-cluster.s
 
 No mesmo teste, todo comando `kubectl` exibia `WARN open /etc/rancher/k3s/config.yaml: permission denied`: o `kubectl` do k3s é o próprio binário `k3s` e lê o `config.yaml`, que era restrito ao root por conter o token. O token passou para `/etc/rancher/k3s/cluster-token` (restrito ao root, referenciado por `token-file`), e o `config.yaml` passou a ter permissão 644.
 
+#### 8. Nós lentos para entrar e caindo na rede Wi-Fi
+
+Sintoma: nos notebooks, com as VMs em bridge sobre o Wi-Fi (hotspot e roteador doméstico), um dos nós demorava a entrar no cluster e, depois que o k3s subia, oscilava ou caía, mesmo trocando a ordem dos nós e a rede. O `ping` entre as VMs mostrava respostas duplicadas (`DUP!`), e o etcd registrava atrasos e trocas de líder durante a subida da aplicação.
+
+Causa: os tempos padrão do etcd (heartbeat de 100 ms e eleição de 1 s) foram pensados para rede cabeada. Em bridge sobre Wi-Fi, picos de latência e perdas de pacote acima de 1 s são comuns; o etcd interpreta o atraso como falha do líder e inicia uma eleição. Durante a eleição, a API do Kubernetes fica lenta, o kubelet atrasa o status do nó e o kube-vip deixa de renovar o lease. Com a carga de subir o banco e os serviços ao mesmo tempo, o efeito se repete em cadeia.
+
+Correção, gravada pelo `setup-no.sh` no `config.yaml`:
+
+| Ajuste | Padrão | Novo | Efeito |
+|--------|--------|------|--------|
+| `etcd-arg: heartbeat-interval` | 100 ms | 500 ms | Menos mensagens entre os membros |
+| `etcd-arg: election-timeout` | 1 s | 5 s | Engasgos de até 5 s na rede não derrubam o líder |
+| `kube-controller-manager-arg: node-monitor-grace-period` | 50 s | 60 s | Um nó só é marcado `NotReady` após 60 s sem status |
+| Lease do kube-vip (`05-vip.yaml`) | 10/6/2 | 15/10/2 | O líder tolera até 10 s de renovação lenta |
+
+Custo: na queda real de um nó, o etcd leva até ~5 s para eleger outro líder (se o nó caído era o líder), o VIP migra em ~16 s, e os pods do nó caído são recriados após ~90 s (60 s de *grace period* + 30 s de toleration). As réplicas nos outros nós continuam atendendo nesse intervalo.
+
+Os parâmetros do etcd precisam ser iguais nos 3 nós, por isso a mudança só vale com o cluster refeito (`setup-no.sh --refazer` nos 3). Resultado: ainda não medido nos notebooks.
+
+Se o `ping` continuar com `DUP!` ou perda alta, o problema é a rede física, que esses ajustes não resolvem. Conferir se as 3 VMs têm MACs diferentes (`ip link show enp0s3`) e se o **Modo Promíscuo** da placa está em **Recusar** (Configurações → Rede → Avançado).
+
 ### Decisões e cuidados
 
 - **Os nomes dos Services são os mesmos do compose** (`user`, `transaction`, `cards`, `gateway`, `rabbitmq`, `mailhog`), porque estão fixos no `api-gateway/src/main/resources/application.yml` e no proxy do `frontend/package.json`. Não renomear.
@@ -463,7 +484,7 @@ No mesmo teste, todo comando `kubectl` exibia `WARN open /etc/rancher/k3s/config
 ### Limitações conhecidas
 
 - **RabbitMQ e MailHog têm 1 réplica.** Se o nó deles cai, ficam ~2–3 min fora, e o RabbitMQ (sem volume) perde as mensagens que estavam na fila.
-- **A migração do VIP leva alguns segundos** quando o nó líder cai (~12 s com o lease atual de 10 s). Durante esse intervalo, o acesso pelo VIP fica indisponível.
+- **A migração do VIP leva alguns segundos** quando o nó líder cai (~16 s com o lease atual de 15 s). Durante esse intervalo, o acesso pelo VIP fica indisponível.
 - **O VIP depende da rede** e precisa ser trocado manualmente quando a rede muda (ver [Trocando o VIP](#trocando-o-vip)). Não há Ingress.
 - **O failover do banco leva ~60–90 s** até o login voltar a funcionar, que é o tempo de detecção e promoção do CloudNativePG.
 - **O frontend roda o dev server do React,** que é pesado (~350 MB por réplica, medido). Um build estático com nginx usaria bem menos.
@@ -574,6 +595,7 @@ O que o script faz:
   - `token-file`, `node-ip`, `flannel-iface` e `tls-san` com o VIP;
   - `write-kubeconfig-mode: "0644"`, para usar `kubectl` sem `sudo`;
   - Traefik e servicelb desabilitados, porque não são usados e economizam memória;
+  - tempos do etcd e do *grace period* dos nós maiores que o padrão, para tolerar a latência do Wi-Fi ([problema 8](#8-nós-lentos-para-entrar-e-caindo-na-rede-wi-fi));
   - `cluster-init` no nó 1, ou `server: https://<nó-1>:6443` nos outros.
 - Sobe o k3s offline e espera o nó ficar `Ready`. Em seguida:
   - aplica no próprio nó o label `node-role.kubernetes.io/worker=true`. O efeito é só visual: o `kubectl get nodes` passa a mostrar os papéis `control-plane,etcd,worker`, deixando explícito que os servers também executam a aplicação. O label não altera o agendamento;
@@ -612,6 +634,7 @@ O `--refazer` apaga apenas o estado do cluster (as imagens ficam), e o banco rec
 | Pod em `ErrImagePull` / `ImagePullBackOff` | Imagem faltando no nó | `sudo bash k8s/pre-pull.sh --check`; com internet, `sudo bash k8s/pre-pull.sh` |
 | VIP não responde, mas o IP dos nós sim | Hotspot ou bridge Wi-Fi bloqueando o ARP do VIP | Usar `http://<ip-de-um-nó>:30000` como plano B |
 | `status.sh` mostra CoreDNS com 1 réplica | `ha-cluster.sh` não rodou | `sudo bash k8s/ha-cluster.sh` em qualquer nó |
+| `ping` entre as VMs com `DUP!`, perda ou tempos altos | MAC repetido, Modo Promíscuo liberado ou Wi-Fi instável | Comparar `ip link show enp0s3` nas 3 VMs; Modo Promíscuo em **Recusar**; testar outra rede ([problema 8](#8-nós-lentos-para-entrar-e-caindo-na-rede-wi-fi)) |
 | `já existe um cluster neste nó` | Setup já rodou nesta VM | Rodar de novo com `--refazer` (nos 3 nós, se os IPs mudaram) |
 
 ### Testando o modelo no desktop
@@ -684,7 +707,7 @@ O comportamento esperado de um cluster de 3 nós é tolerar **uma** falha. Com d
 - [x] Manifests com réplicas, probes, limites de memória e espalhamento por nó
 - [x] Aplicar e validar no cluster a versão atual dos manifests e dos scripts `ha-cluster.sh` e `pre-pull.sh`
 - [x] Testar a queda de um nó (ver [resultados](#resultados-dos-testes))
-- [x] IP virtual com kube-vip: migração em ~12 s, estável no retorno de um nó (lease 10/6/2)
+- [x] IP virtual com kube-vip: migração em ~12 s com lease 10/6/2 no desktop; de volta ao padrão 15/10/2 (~16 s) para a rede Wi-Fi
 - [x] Pool de conexões resiliente ao failover do banco
 - [x] Espalhamento de réplicas preservado após `rollout restart` (`matchLabelKeys`)
 - [x] VM modelo (`.ova`) com setup offline (`limpar-modelo.sh`, `setup-no.sh`, `status.sh`), testada no desktop com 3 importações
