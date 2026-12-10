@@ -40,7 +40,7 @@ for f in "$K3S"/agent/*; do
   case "$(basename "$f")" in containerd|images) ;; *) rm -rf "$f" ;; esac
 done
 rm -rf /var/lib/kubelet /var/lib/cni /run/flannel
-rm -f /etc/rancher/k3s/k3s.yaml /etc/rancher/k3s/config.yaml
+rm -f /etc/rancher/k3s/k3s.yaml /etc/rancher/k3s/config.yaml /etc/rancher/k3s/cluster-token
 rm -rf /etc/rancher/node                       # node-password
 : > /etc/systemd/system/k3s.service.env 2>/dev/null || true  # K3S_TOKEN/K3S_URL da instalação antiga
 rm -rf /etc/systemd/system/k3s.service.d

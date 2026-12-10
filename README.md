@@ -553,20 +553,23 @@ Em cada VM, na pasta do repositório (`cd ~/montbank-k8s`). **Um nó por vez, ne
 | 2 | nó 2 | `sudo bash k8s/setup-no.sh 2 --no1 192.168.43.57 --vip 192.168.43.200` | `k8s-2 pronto` |
 | 3 | nó 3 | `sudo bash k8s/setup-no.sh 3 --no1 192.168.43.57 --vip 192.168.43.200` | `k8s-3 pronto` |
 
-O nó 1 termina sozinho depois que os outros dois entram (roda o `ha-cluster.sh`). Rodar o script sem argumentos mostra o uso.
+O nó 1 termina sozinho depois que os outros dois entram: roda o `ha-cluster.sh` e só então aplica o MontBank. Rodar o script sem argumentos mostra o uso.
 
 O que o script faz:
 
 - Define o hostname `k8s-N` e descobre a placa e o IP pela rota padrão.
 - Recusa um VIP fora da rede.
 - Nos nós 2 e 3: espera o nó 1 responder e compara o relógio com ele. Avisa acima de 30 s e para acima de 5 min, porque um relógio adiantado ou atrasado faz o certificado do k3s ser recusado e gera alertas no etcd.
-- Escreve o `/etc/rancher/k3s/config.yaml`:
-  - token fixo, `node-ip`, `flannel-iface` e `tls-san` com o VIP;
+- Grava o token fixo em `/etc/rancher/k3s/cluster-token` (legível só pelo root) e escreve o `/etc/rancher/k3s/config.yaml` com permissão 644. O `kubectl` do k3s lê o `config.yaml` a cada comando; com o token em arquivo separado, o `config.yaml` não guarda nada sensível e o `kubectl` sem `sudo` não emite aviso de permissão. Conteúdo do `config.yaml`:
+  - `token-file`, `node-ip`, `flannel-iface` e `tls-san` com o VIP;
   - `write-kubeconfig-mode: "0644"`, para usar `kubectl` sem `sudo`;
   - Traefik e servicelb desabilitados, porque não são usados e economizam memória;
   - `cluster-init` no nó 1, ou `server: https://<nó-1>:6443` nos outros.
 - Sobe o k3s offline e espera o nó ficar `Ready`. Depois cria o `coredns.yaml.skip`, que só pode ser criado depois que o CoreDNS existe.
-- Só no nó 1: grava o VIP e a placa no `05-vip.yaml`, aplica o operator do CNPG do arquivo local, aplica a `k8s/` e, com os 3 nós prontos, roda o `ha-cluster.sh`.
+- Só no nó 1: grava o VIP e a placa no `05-vip.yaml` e aplica o operator do CNPG do arquivo local. Depois espera os 3 nós ficarem `Ready`, roda o `ha-cluster.sh` e só então aplica a `k8s/`. A espera evita dois problemas:
+  - com um único nó, o `topologySpreadConstraints` só enxerga um domínio, e as 2 réplicas de cada serviço ficariam no nó 1 (e lá continuariam depois da entrada dos outros);
+  - com tudo subindo ao mesmo tempo em VMs de 1 CPU, o rollout do CoreDNS passava do tempo limite.
+- O `ha-cluster.sh` espera até 10 min pelos rollouts. Se estourar, apenas avisa, porque a alteração já foi aplicada e o rollout termina sozinho.
 - No fim, confere se todas as imagens estão no nó (`pre-pull.sh --check`).
 
 Depois, acompanhar com `bash k8s/status.sh` e abrir `http://<VIP>:30000`. Os serviços Java levam alguns minutos para subir.

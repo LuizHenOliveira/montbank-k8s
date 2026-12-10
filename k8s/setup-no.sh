@@ -6,6 +6,7 @@
 set -euo pipefail
 
 TOKEN=montbank-demo   # igual nos 3 nós
+TOKEN_FILE=/etc/rancher/k3s/cluster-token
 DIR=$(cd "$(dirname "$0")" && pwd)
 K3S_DIR=/var/lib/rancher/k3s
 KUBECTL="k3s kubectl"
@@ -126,8 +127,10 @@ ssh-keygen -A >/dev/null   # só cria as chaves SSH que faltarem
 # ---------- k3s ----------
 step "escrevendo /etc/rancher/k3s/config.yaml"
 mkdir -p /etc/rancher/k3s
+# token fora do config.yaml: o kubectl (= k3s) lê o config.yaml, que então pode ser 644
+( umask 077; echo "$TOKEN" > "$TOKEN_FILE" )
 {
-  echo "token: $TOKEN"
+  echo "token-file: $TOKEN_FILE"
   echo "node-ip: $IP"
   echo "flannel-iface: $IFACE"
   echo 'write-kubeconfig-mode: "0644"'
@@ -138,8 +141,9 @@ mkdir -p /etc/rancher/k3s
   echo "  - servicelb"
   if (( N == 1 )); then echo "cluster-init: true"; else echo "server: https://$NO1:6443"; fi
 } > /etc/rancher/k3s/config.yaml
-chmod 600 /etc/rancher/k3s/config.yaml
-cat /etc/rancher/k3s/config.yaml | sed 's/^token: .*/token: (oculto)/; s/^/   /'
+chmod 600 "$TOKEN_FILE"
+chmod 644 /etc/rancher/k3s/config.yaml
+sed 's/^/   /' /etc/rancher/k3s/config.yaml
 
 # a unit da instalação original tem flags (--server, --cluster-init...) que venceriam o config.yaml
 mkdir -p /etc/systemd/system/k3s.service.d
@@ -172,21 +176,21 @@ if (( N == 1 )); then
   $KUBECTL apply --server-side -f "$DIR/offline/cnpg-1.30.2.yaml" >/dev/null
   $KUBECTL -n cnpg-system rollout status deployment cnpg-controller-manager --timeout=600s
 
+  # a aplicação só entra com os 3 nós: com 1 nó só, as 2 réplicas ficariam juntas nele
+  step "esperando os nós 2 e 3 (rodar o setup neles agora)"
+  three_ready() { [[ $($KUBECTL get nodes --no-headers | awk '$2=="Ready"' | wc -l) -ge 3 ]]; }
+  wait_for 1800 "ainda não estão os 3 Ready (um por vez: nó 2, depois nó 3)" three_ready \
+    || die "os 3 nós não ficaram Ready em 30 min. Quando ficarem: sudo bash $DIR/ha-cluster.sh && sudo k3s kubectl apply -f $DIR/"
+  sleep 20
+
+  step "ha-cluster.sh (CoreDNS com 3 réplicas, operator do CNPG com 2)"
+  bash "$DIR/ha-cluster.sh"
+
   step "aplicando a k8s/"
   # o webhook do CNPG pode levar alguns segundos depois do rollout
   apply_app() { $KUBECTL apply -f "$DIR/"; }
   wait_for 180 "webhook do CNPG ainda não respondeu, tentando de novo" apply_app || die "falhou: sudo k3s kubectl apply -f $DIR/"
   echo "   aplicado (os pods levam alguns minutos pra subir)"
-
-  step "esperando os nós 2 e 3 (rodar o setup neles agora)"
-  three_ready() { [[ $($KUBECTL get nodes --no-headers | awk '$2=="Ready"' | wc -l) -ge 3 ]]; }
-  if wait_for 1800 "ainda não estão os 3 Ready (um por vez: nó 2, depois nó 3)" three_ready; then
-    sleep 20
-    step "ha-cluster.sh (CoreDNS com 3 réplicas, operator do CNPG com 2)"
-    bash "$DIR/ha-cluster.sh"
-  else
-    echo "   os 3 nós não ficaram Ready em 30 min; quando ficarem, rodar: sudo bash $DIR/ha-cluster.sh"
-  fi
 fi
 
 step "conferindo as imagens (offline)"

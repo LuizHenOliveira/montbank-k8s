@@ -41,7 +41,10 @@ $KUBECTL -n kube-system patch deployment coredns --type=strategic -p "{\"spec\":
 CNPG_LABELS=$($KUBECTL -n cnpg-system get deployment cnpg-controller-manager -o jsonpath='{.spec.selector.matchLabels}')
 $KUBECTL -n cnpg-system patch deployment cnpg-controller-manager --type=strategic -p "{\"spec\": {\"replicas\": 2, $(one_per_node "$CNPG_LABELS" "$TOLERATIONS")}}"
 
-$KUBECTL -n kube-system rollout status deployment coredns --timeout=180s
-$KUBECTL -n cnpg-system rollout status deployment cnpg-controller-manager --timeout=180s
+# a mudança já foi aplicada; rollout lento (VMs de 1 CPU) não é erro
+for d in kube-system/coredns cnpg-system/cnpg-controller-manager; do
+  $KUBECTL -n "${d%/*}" rollout status deployment "${d#*/}" --timeout=600s \
+    || echo "AVISO: rollout de ${d#*/} ainda em andamento; conferir depois com status.sh"
+done
 $KUBECTL -n kube-system get pods -l k8s-app=kube-dns -o wide
 $KUBECTL -n cnpg-system get pods -o wide
