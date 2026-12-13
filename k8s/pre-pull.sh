@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baixa todas as imagens no nó, pra nada ser baixado na hora da demo.
+# Baixa todas as imagens no nó, para nada precisar ser baixado quando um pod for recriado.
 # Rodar com sudo em cada nó. Atualizar a TAG quando mudar.
 #
 #   sudo bash k8s/pre-pull.sh           baixa as que faltam (precisa de internet)

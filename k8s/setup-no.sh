@@ -2,7 +2,7 @@
 # Configura esta VM (importada do .ova) como um nó do cluster. Funciona offline.
 # Ordem: nó 1 até aparecer "esperando os nós 2 e 3"; depois nó 2 até "k8s-2 Ready"; depois nó 3.
 # (o etcd não gosta de 2 nós entrando ao mesmo tempo)
-# Detalhes no README ("Levando pros notebooks").
+# Detalhes no README ("Cluster a partir da VM modelo").
 set -euo pipefail
 
 TOKEN=montbank-demo   # igual nos 3 nós
@@ -17,7 +17,7 @@ uso:
   nó 1:      sudo bash $0 1 --vip <ip-virtual>
   nós 2 e 3: sudo bash $0 <2|3> --no1 <ip-do-nó-1> --vip <ip-virtual>
 
-exemplo (rede do hotspot 192.168.43.x):
+exemplo (rede 192.168.43.x):
   sudo bash $0 1 --vip 192.168.43.200
   sudo bash $0 2 --no1 192.168.43.57 --vip 192.168.43.200
   sudo bash $0 3 --no1 192.168.43.57 --vip 192.168.43.200
@@ -90,7 +90,7 @@ fi
 # ---------- cluster já existe? ----------
 if [[ -d $K3S_DIR/server/db || -f /etc/rancher/k3s/config.yaml ]] || systemctl is-active -q k3s; then
   (( REFAZER )) || die "já existe um cluster neste nó. Pra apagar e refazer do zero, rode de novo com --refazer"
-  step "apagando o cluster anterior (--refazer)"
+  step "apagando o cluster anterior"
   bash "$DIR/limpar-modelo.sh" --so-cluster
 fi
 
@@ -105,8 +105,8 @@ if (( N > 1 )); then
   if [[ -n $HDR ]]; then
     DIFF=$(( $(date +%s) - $(date -d "$HDR" +%s) )); DIFF=${DIFF#-}
     echo "   diferença: ${DIFF} s"
-    (( DIFF <= 300 )) || die "relógio ${DIFF} s diferente do nó 1: o certificado pode ser recusado e o etcd reclama. Acerte a hora dos notebooks (a VM herda do host) e rode de novo."
-    (( DIFF <= 30 )) || echo "   AVISO: diferença acima de 30 s; melhor acertar a hora dos notebooks"
+    (( DIFF <= 300 )) || die "relógio ${DIFF} s diferente do nó 1: o certificado pode ser recusado e o etcd reclama. Acerte a hora das máquinas (a VM herda do host) e rode de novo."
+    (( DIFF <= 30 )) || echo "   AVISO: diferença acima de 30 s; melhor acertar a hora das máquinas"
   else
     echo "   AVISO: não consegui ler a hora do nó 1"
   fi
@@ -157,7 +157,7 @@ printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/k3s server\n' > /etc/sys
 : > /etc/systemd/system/k3s.service.env 2>/dev/null || true
 systemctl daemon-reload
 
-step "subindo o k3s (offline, nada é baixado)"
+step "subindo o k3s"
 systemctl enable k3s >/dev/null 2>&1
 systemctl start k3s
 node_ready() { $KUBECTL get node "$NAME" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' | grep -qx True; }
@@ -180,33 +180,31 @@ if (( N == 1 )); then
     echo "   AVISO: alguém já responde no $VIP. Se não for um kube-vip antigo deste cluster, escolha outro VIP."
   fi
 
-  step "operator do CloudNativePG (arquivo local)"
+  step "operator do CloudNativePG"
   $KUBECTL apply --server-side -f "$DIR/offline/cnpg-1.30.2.yaml" >/dev/null
   $KUBECTL -n cnpg-system rollout status deployment cnpg-controller-manager --timeout=600s
 
-  # a aplicação só entra com os 3 nós: com 1 nó só, as 2 réplicas ficariam juntas nele
-  step "esperando os nós 2 e 3 (rodar o setup neles agora)"
+  # a aplicação só entra com os 3 nós: com 1 nó só, as réplicas ficariam juntas nele
+  step "esperando os nós 2 e 3"
   three_ready() { [[ $($KUBECTL get nodes --no-headers | awk '$2=="Ready"' | wc -l) -ge 3 ]]; }
-  wait_for 1800 "ainda não estão os 3 Ready (um por vez: nó 2, depois nó 3)" three_ready \
+  wait_for 1800 "esperando os 3 nós Ready" three_ready \
     || die "os 3 nós não ficaram Ready em 30 min. Quando ficarem: sudo bash $DIR/ha-cluster.sh && sudo k3s kubectl apply -f $DIR/"
   sleep 20
 
-  step "ha-cluster.sh (CoreDNS com 3 réplicas, operator do CNPG com 2)"
+  step "ha-cluster.sh"
   bash "$DIR/ha-cluster.sh"
 
   step "aplicando a k8s/"
   # o webhook do CNPG pode levar alguns segundos depois do rollout
   apply_app() { $KUBECTL apply -f "$DIR/"; }
   wait_for 180 "webhook do CNPG ainda não respondeu, tentando de novo" apply_app || die "falhou: sudo k3s kubectl apply -f $DIR/"
-  echo "   aplicado (os pods levam alguns minutos pra subir)"
+  echo "   aplicado"
 fi
 
-step "conferindo as imagens (offline)"
-bash "$DIR/pre-pull.sh" --check | grep -v '^ok' || echo "   AVISO: faltam imagens neste nó (ver acima)"
+step "conferindo as imagens"
+bash "$DIR/pre-pull.sh" --check | grep -v '^ok' || echo "   AVISO: faltam imagens neste nó"
 
 echo
-echo "=============================================="
-echo " $NAME pronto  |  IP $IP  |  placa $IFACE"
-echo " VIP: $VIP  ->  http://$VIP:30000"
-echo " acompanhar: bash $DIR/status.sh   (kubectl sem sudo)"
-echo "=============================================="
+echo "$NAME pronto  |  IP $IP  |  placa $IFACE"
+echo "VIP: $VIP  ->  http://$VIP:30000"
+echo "status: bash $DIR/status.sh"

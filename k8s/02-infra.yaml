@@ -1,30 +1,92 @@
+# RabbitMQ em cluster de 3 nós (StatefulSet). Se existir o Deployment antigo:
+#   kubectl -n montbank delete deployment rabbitmq
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+  namespace: montbank
+data:
+  10-cluster.conf: |
+    cluster_formation.peer_discovery_backend = classic_config
+    cluster_formation.classic_config.nodes.1 = rabbit@rabbitmq-0.rabbitmq-headless.montbank.svc.cluster.local
+    cluster_formation.classic_config.nodes.2 = rabbit@rabbitmq-1.rabbitmq-headless.montbank.svc.cluster.local
+    cluster_formation.classic_config.nodes.3 = rabbit@rabbitmq-2.rabbitmq-headless.montbank.svc.cluster.local
+    cluster_formation.discovery_retry_limit = 30
+    cluster_formation.discovery_retry_interval = 2000
+    cluster_partition_handling = pause_minority
+    vm_memory_high_watermark.relative = 0.7
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-headless
+  namespace: montbank
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {app: rabbitmq}
+  ports:
+    - {name: amqp, port: 5672}
+    - {name: epmd, port: 4369}
+    - {name: dist, port: 25672}
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: rabbitmq
   namespace: montbank
+  labels: {app: rabbitmq}
 spec:
-  replicas: 1
+  replicas: 3
+  serviceName: rabbitmq-headless
+  podManagementPolicy: Parallel
   selector:
     matchLabels: {app: rabbitmq}
   template:
     metadata:
       labels: {app: rabbitmq}
     spec:
-      tolerations:
-        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
-        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      securityContext:
+        fsGroup: 999
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels: {app: rabbitmq}
       containers:
         - name: rabbitmq
           image: rabbitmq:3-management
           env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: RABBITMQ_USE_LONGNAME, value: "true"}
+            - {name: RABBITMQ_NODENAME, value: "rabbit@$(POD_NAME).rabbitmq-headless.montbank.svc.cluster.local"}
+            - name: RABBITMQ_ERLANG_COOKIE
+              valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_ERLANG_COOKIE}}
             - name: RABBITMQ_DEFAULT_USER
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_USER}}
             - name: RABBITMQ_DEFAULT_PASS
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: RABBITMQ_PASS}}
           ports:
-            - containerPort: 5672
-            - containerPort: 15672
+            - {name: amqp, containerPort: 5672}
+            - {name: painel, containerPort: 15672}
+            - {name: epmd, containerPort: 4369}
+            - {name: dist, containerPort: 25672}
+          lifecycle:
+            postStart:
+              exec:
+                # aplica a política ha-all (espelha as filas) quando o broker subir
+                command:
+                  - /bin/sh
+                  - -c
+                  - |
+                    ( for i in $(seq 1 60); do
+                        rabbitmqctl await_startup --timeout 10 >/dev/null 2>&1 \
+                          && rabbitmqctl set_policy ha-all '.*' '{"ha-mode":"all","ha-sync-mode":"automatic"}' --apply-to queues >/dev/null 2>&1 \
+                          && break
+                        sleep 5
+                      done ) >/dev/null 2>&1 &
           resources:
             requests: {cpu: 25m, memory: 256Mi}
             limits: {memory: 512Mi}
@@ -32,6 +94,20 @@ spec:
             tcpSocket: {port: 5672}
             initialDelaySeconds: 15
             periodSeconds: 10
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/rabbitmq}
+            - {name: config, mountPath: /etc/rabbitmq/conf.d/10-cluster.conf, subPath: 10-cluster.conf}
+      volumes:
+        - name: config
+          configMap: {name: rabbitmq-config}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests: {storage: 1Gi}
 ---
 apiVersion: v1
 kind: Service
@@ -50,15 +126,24 @@ kind: Deployment
 metadata:
   name: mailhog
   namespace: montbank
+  labels: {app: mailhog}
 spec:
-  replicas: 1
+  replicas: 3
   selector:
     matchLabels: {app: mailhog}
   template:
     metadata:
       labels: {app: mailhog}
     spec:
-      tolerations:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor  # ignora nó caído
+          matchLabelKeys: [pod-template-hash]  # conta só os pods da versão nova do rollout
+          labelSelector:
+            matchLabels: {app: mailhog}
+      tolerations:  # realoca em 30 s (padrão: 5 min)
         - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
         - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
       containers:
@@ -70,6 +155,9 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 128Mi}
+          readinessProbe:
+            tcpSocket: {port: 1025}
+            periodSeconds: 5
 ---
 apiVersion: v1
 kind: Service
@@ -78,6 +166,7 @@ metadata:
   namespace: montbank
 spec:
   type: NodePort
+  sessionAffinity: ClientIP
   selector: {app: mailhog}
   ports:
     - {name: smtp, port: 1025, targetPort: 1025}

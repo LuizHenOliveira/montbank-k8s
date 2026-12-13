@@ -44,7 +44,7 @@ $KUBECTL -n cnpg-system patch deployment cnpg-controller-manager --type=strategi
 # a mudança já foi aplicada; rollout lento (VMs de 1 CPU) não é erro
 for d in kube-system/coredns cnpg-system/cnpg-controller-manager; do
   $KUBECTL -n "${d%/*}" rollout status deployment "${d#*/}" --timeout=600s \
-    || echo "AVISO: rollout de ${d#*/} ainda em andamento; conferir depois com status.sh"
+    || echo "AVISO: rollout de ${d#*/} ainda em andamento"
 done
 $KUBECTL -n kube-system get pods -l k8s-app=kube-dns -o wide
 $KUBECTL -n cnpg-system get pods -o wide

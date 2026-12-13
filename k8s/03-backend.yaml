@@ -6,7 +6,7 @@ metadata:
   namespace: montbank
   labels: {app: user}
 spec:
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels: {app: user}
   template:
@@ -44,7 +44,7 @@ spec:
             - name: JWT_SECRET
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
           resources:
-            requests: {cpu: 25m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 256Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8082}
@@ -75,7 +75,7 @@ metadata:
   namespace: montbank
   labels: {app: transaction}
 spec:
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels: {app: transaction}
   template:
@@ -113,7 +113,7 @@ spec:
             - name: JWT_SECRET
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
           resources:
-            requests: {cpu: 25m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 256Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8083}
@@ -144,7 +144,7 @@ metadata:
   namespace: montbank
   labels: {app: cards}
 spec:
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels: {app: cards}
   template:
@@ -178,7 +178,7 @@ spec:
             - name: JWT_SECRET
               valueFrom: {secretKeyRef: {name: montbank-secrets, key: JWT_SECRET}}
           resources:
-            requests: {cpu: 25m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 256Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8084}
@@ -209,7 +209,7 @@ metadata:
   namespace: montbank
   labels: {app: email}
 spec:
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels: {app: email}
   template:
@@ -246,7 +246,7 @@ spec:
             - {name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH, value: "false"}
             - {name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE, value: "false"}
           resources:
-            requests: {cpu: 25m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 256Mi}
             limits: {memory: 512Mi}
 ---
 apiVersion: apps/v1
@@ -256,7 +256,7 @@ metadata:
   namespace: montbank
   labels: {app: gateway}
 spec:
-  replicas: 2
+  replicas: 3
   selector:
     matchLabels: {app: gateway}
   template:
@@ -283,7 +283,7 @@ spec:
             - {name: JAVA_TOOL_OPTIONS, valueFrom: {configMapKeyRef: {name: montbank-config, key: JAVA_TOOL_OPTIONS}}}
             - {name: SERVER_PORT, value: "8081"}
           resources:
-            requests: {cpu: 25m, memory: 384Mi}
+            requests: {cpu: 25m, memory: 256Mi}
             limits: {memory: 512Mi}
           startupProbe:
             tcpSocket: {port: 8081}

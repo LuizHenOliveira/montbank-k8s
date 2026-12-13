@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Painel da demo: nós, onde está cada pod, quem segura o VIP e quem é o primário.
+# Painel do cluster: nós, onde está cada pod, quem segura o VIP e quem é o primário.
 #   bash k8s/status.sh            atualiza a cada 2 s (Ctrl+C pra sair)
 #   bash k8s/status.sh --uma-vez  mostra uma vez
 # Não precisa de sudo nos nós configurados pelo setup-no.sh (kubeconfig 644).
@@ -14,7 +14,7 @@ painel() {
   local nodes
   if ! nodes=$($K get nodes --no-headers \
       -o 'custom-columns=N:.metadata.name,S:.status.conditions[?(@.type=="Ready")].status,IP:.status.addresses[0].address' 2>/dev/null); then
-    echo "API do Kubernetes não responde (o etcd perdeu o quórum? 2 nós fora?)"
+    echo "API do Kubernetes não responde"
     return
   fi
 
@@ -51,20 +51,29 @@ painel() {
       else if (ns == "kube-system" && app == "kube-vip") app = "kube-vip"
       else if (ns != "montbank") next
       if (nd == "") nd = "(Pending)"
-      if (del != "") s = "saindo"
-      else if (ok == "true") s = (role == "primary") ? "PRIMARIO" : (role == "replica") ? "replica" : "ok"
-      else s = (phase == "Pending") ? "pendente" : "subindo"
+      # estado do pod, do pior pro melhor: FORA > Saindo > Pendente > Subindo
+      # (pod num nó FORA conta como fora do ar: o Kubernetes demora a marcá-lo NotReady)
+      isok = 0; rank = 0
+      if (ready[nd] == "FORA") { s = "FORA"; rank = 4 }
+      else if (del != "") { s = "Saindo"; rank = 3 }
+      else if (ok == "true") isok = 1
+      else if (phase == "Pending") { s = "Pendente"; rank = 2 }
+      else { s = "Subindo"; rank = 1 }
       key = app SUBSEP nd
-      cell[key] = (key in cell) ? cell[key] "," s : s
+      tot[key]++
+      if (isok) rdy[key]++
+      else if (rank > badrank[key]) { badrank[key] = rank; bad[key] = s }
+      if (role == "primary") pg[key] = " PRIM"
+      else if (role == "replica" && pg[key] == "") pg[key] = " rep"
       apps[app] = 1; used[nd] = 1
     }
     END {
       printf "%-16s", ""
-      for (i = 1; i <= nn; i++) if (node[i] != "(Pending)" || used["(Pending)"]) printf "%-16s", node[i]
+      for (i = 1; i <= nn; i++) if (node[i] != "(Pending)" || used["(Pending)"]) printf "%-18s", node[i]
       printf "\n%-16s", ""
-      for (i = 1; i <= nn; i++) if (node[i] != "(Pending)") printf "%-16s", ready[node[i]] (node[i] == holder ? " +VIP" : "")
+      for (i = 1; i <= nn; i++) if (node[i] != "(Pending)") printf "%-18s", ready[node[i]] (node[i] == holder ? " +VIP" : "")
       printf "\n%-16s", ""
-      for (i = 1; i <= nn; i++) if (node[i] != "(Pending)") printf "%-16s", ip[node[i]]
+      for (i = 1; i <= nn; i++) if (node[i] != "(Pending)") printf "%-18s", ip[node[i]]
       printf "\n\n"
       m = 0
       for (a in apps) { m++; list[m] = a }
@@ -78,7 +87,10 @@ painel() {
         for (k = 1; k <= nn; k++) {
           if (node[k] == "(Pending)" && !used["(Pending)"]) continue
           key = list[i] SUBSEP node[k]
-          printf "%-16s", (key in cell) ? cell[key] : "-"
+          if (key in tot) {
+            txt = ((rdy[key] + 0) == tot[key] ? "Ok" : bad[key]) " " (rdy[key] + 0) "/" tot[key] pg[key]
+          } else txt = "-"
+          printf "%-18s", txt
         }
         printf "\n"
       }

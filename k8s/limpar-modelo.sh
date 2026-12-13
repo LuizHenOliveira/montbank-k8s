@@ -53,12 +53,12 @@ for home in /root /home/*; do
 done
 
 if (( FULL )); then
-  echo "==> zerando machine-id (cada VM importada gera o seu no 1º boot)"
+  echo "==> zerando machine-id"
   : > /etc/machine-id
   rm -f /var/lib/dbus/machine-id
   ln -s /etc/machine-id /var/lib/dbus/machine-id
 
-  echo "==> apagando as chaves SSH do host (regeradas no 1º boot)"
+  echo "==> apagando as chaves SSH do host"
   rm -f /etc/ssh/ssh_host_*
   cat > /etc/systemd/system/gerar-chaves-ssh.service <<'EOF'
 [Unit]
@@ -81,7 +81,6 @@ EOF
   echo
   echo "Pronto. Imagens mantidas:"
   du -sh "$K3S/agent/containerd" 2>/dev/null || true
-  echo "Agora: sudo poweroff, e exportar a VM como .ova no VirtualBox."
 else
   echo "estado do cluster apagado"
 fi

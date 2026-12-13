@@ -2,9 +2,9 @@
 
 > O código da aplicação (microsserviços, gateway e frontend) é do projeto original de **Dhiego Monteiro**: [DhiegoMonteiro/montbank-project](https://github.com/DhiegoMonteiro/montbank-project). Este repositório parte dele e acrescenta o Docker, o cluster k3s e os ajustes necessários para isso.
 
-Banco digital fictício construído em microsserviços, usado como base para o trabalho de **Tópicos Especiais em Sistemas Operacionais** 
+Banco digital fictício construído em microsserviços.
 
-O objetivo do trabalho é executar uma aplicação distribuída real em um cluster **k3s** com 3 nós, de forma que ela continue disponível quando um nó falha. Na apresentação, um dos nós será desligado.
+O objetivo é executar uma aplicação distribuída real em um cluster **k3s** com 3 nós, de forma que ela continue disponível quando um nó falha.
 
 O projeto roda de dois jeitos:
 
@@ -119,8 +119,7 @@ O build só é feito no PC de desenvolvimento. Os nós do cluster nunca compilam
 ### O cluster
 
 - 3 nós, **todos server** (control-plane + worker) com **etcd embutido**. O etcd precisa de maioria (2 de 3), então o cluster aguenta perder 1 nó.
-- Hoje: 3 VMs Ubuntu Server no VirtualBox (`k8s-1`, `k8s-2`, `k8s-3`), 4 GB de RAM e 1 CPU cada, num PC só.
-- Na demo final: um notebook por integrante, VMs com rede em bridge. Os notebooks são mais fracos, então memória é o recurso que mais importa.
+- 3 VMs Ubuntu Server no VirtualBox (`k8s-1`, `k8s-2`, `k8s-3`), 4 GB de RAM e 1 CPU cada.
 
 ### O que roda no cluster
 
@@ -128,17 +127,17 @@ Tudo fica no namespace `montbank`.
 
 | Componente  | Réplicas | Memória (request / limit) | Observação |
 |-------------|----------|---------------------------|------------|
-| frontend    | 2        | 384Mi / 1Gi               | NodePort `30000` |
-| gateway     | 2        | 384Mi / 512Mi             | |
-| user        | 2        | 384Mi / 512Mi             | |
-| transaction | 2        | 384Mi / 512Mi             | |
-| cards       | 2        | 384Mi / 512Mi             | |
-| email       | 2        | 384Mi / 512Mi             | sem Service: só consome a fila |
-| rabbitmq    | 1        | 256Mi / 512Mi             | painel no NodePort `30672` |
-| mailhog     | 1        | 32Mi / 128Mi              | web no NodePort `30025` |
+| frontend    | 3        | 300Mi / 1Gi               | NodePort `30000` |
+| gateway     | 3        | 256Mi / 512Mi             | |
+| user        | 3        | 256Mi / 512Mi             | |
+| transaction | 3        | 256Mi / 512Mi             | |
+| cards       | 3        | 256Mi / 512Mi             | |
+| email       | 3        | 256Mi / 512Mi             | sem Service: só consome a fila |
+| rabbitmq    | 3        | 256Mi / 512Mi             | StatefulSet em cluster, filas espelhadas; painel no NodePort `30672` |
+| mailhog     | 3        | 32Mi / 128Mi              | web no NodePort `30025`; cada réplica guarda os próprios e-mails |
 | montbank-db | 3        | 256Mi / 512Mi             | PostgreSQL com CloudNativePG, 1 instância por nó |
 
-Uso real medido com `kubectl top`: cerca de **2,2 GB de 4 GB por nó** (contando k3s e etcd), e **~2,5 GB do MontBank** somando todos os pods.
+Os `requests` de memória são baixos para que, com um nó fora, os outros 2 consigam reservar espaço para todos os pods recriados.
 
 Acesso pelo **IP virtual** (ver [IP virtual (kube-vip)](#ip-virtual-kube-vip)) ou pelo IP de **qualquer** nó:
 
@@ -154,22 +153,22 @@ Acesso pelo **IP virtual** (ver [IP virtual (kube-vip)](#ip-virtual-kube-vip)) o
 |--------------------|-----------|
 | `00-banco.yaml`    | namespace, Secret do banco e o `Cluster` do CloudNativePG (3 instâncias, 1 réplica síncrona) |
 | `01-config.yaml`   | ConfigMap com as variáveis comuns e Secret com senhas do RabbitMQ e JWT |
-| `02-infra.yaml`    | RabbitMQ e MailHog |
+| `02-infra.yaml`    | RabbitMQ (cluster de 3, StatefulSet) e MailHog (3 réplicas) |
 | `03-backend.yaml`  | user, transaction, cards, email e gateway |
 | `04-frontend.yaml` | frontend |
 | `05-vip.yaml`      | kube-vip (IP virtual do cluster), com o VIP num ConfigMap no topo do arquivo |
 | `ha-cluster.sh`    | deixa o CoreDNS com 3 réplicas e o operator do CNPG com 2 |
 | `pre-pull.sh`      | baixa todas as imagens no nó; com `--check`, confere sem internet e lista as que faltam |
-| `setup-no.sh`      | configura uma VM importada do `.ova` como nó 1, 2 ou 3, sem internet (ver [Levando para os notebooks](#levando-para-os-notebooks)) |
+| `setup-no.sh`      | configura uma VM importada do `.ova` como nó 1, 2 ou 3, sem internet (ver [Cluster a partir da VM modelo](#cluster-a-partir-da-vm-modelo)) |
 | `limpar-modelo.sh` | apaga o estado do cluster de um clone, mantendo k3s e imagens, para gerar o `.ova` |
-| `status.sh`        | painel da demonstração: nós, pods por nó, dono do VIP e primário do banco |
+| `status.sh`        | painel do cluster: nós, pods prontos/total por nó (`Ok 1/1`), dono do VIP e primário do banco |
 | `offline/cnpg-1.30.2.yaml` | cópia local do manifest do operator CloudNativePG (com `imagePullPolicy: IfNotPresent`) |
 
 O `kubectl apply -f k8s/` lê apenas os `.yaml` da pasta, sem subpastas; o manifest do operator, em `offline/`, é aplicado à parte.
 
 ### Preparando os nós
 
-> Esta seção e as duas seguintes descrevem a instalação manual, usada no desktop. Para os notebooks da apresentação, o processo é automatizado com a VM modelo (`.ova`) e o `setup-no.sh`: ver [Levando para os notebooks](#levando-para-os-notebooks).
+> Esta seção e as duas seguintes descrevem a instalação manual. Com a VM modelo (`.ova`) e o `setup-no.sh`, o processo é automatizado: ver [Cluster a partir da VM modelo](#cluster-a-partir-da-vm-modelo).
 
 - **3 VMs Ubuntu Server** no VirtualBox, **4 GB de RAM** cada, rede em **bridge** (cada VM ganha um IP da rede local, como se fosse outro PC).
 - **Hostname e machine-id diferentes em cada VM.** O k3s usa o hostname como nome do nó, e VMs com o mesmo machine-id podem receber o mesmo IP do DHCP. Se clonar uma VM, trocar os dois no clone e reiniciar:
@@ -182,9 +181,9 @@ O `kubectl apply -f k8s/` lê apenas os `.yaml` da pasta, sem subpastas; o manif
 - **Conferir o nome da placa de rede** com `ip a`. Nas nossas VMs é `enp0s3`, e esse nome vai no `--flannel-iface` da instalação do k3s.
 - **Windows com Hyper-V ligado** (WSL2, Docker Desktop): o VirtualBox roda por cima do Hyper-V. Nesse caso, a configuração que funcionou foi **1 CPU** por VM e a interface de paravirtualização **Default** (Configurações → Sistema → Aceleração, ou `VBoxManage modifyvm <vm> --cpus 1 --paravirtprovider default`).
 
-### Partindo do cluster do tutorial
+### Partindo de um cluster k3s existente
 
-O tutorial do professor já cria os 3 nós como server. Nesse caso não precisa reinstalar o k3s: só apagar os apps do tutorial e seguir a partir do **passo 2** de "Subindo do zero".
+Se já existe um cluster k3s com os 3 nós como server, não precisa reinstalar o k3s: só apagar os apps de exemplo e seguir a partir do **passo 2** de "Subindo do zero".
 
 ```bash
 kubectl delete deployment,service hello-app contador-app
@@ -195,33 +194,35 @@ kubectl delete pvc contador-data
 
 1. **k3s.** No primeiro nó:
    ```bash
-   curl -sfL https://get.k3s.io | K3S_TOKEN=<segredo> sh -s - server --cluster-init --flannel-iface enp0s3
+    curl -sfL https://get.k3s.io | K3S_TOKEN=<segredo> sh -s - server --cluster-init --flannel-iface enp0s3
    ```
-   Nos outros dois:
-   ```bash
-   curl -sfL https://get.k3s.io | K3S_TOKEN=<segredo> sh -s - server --server https://<ip-do-k8s-1>:6443 --flannel-iface enp0s3
-   ```
-   O `--flannel-iface` diz qual placa de rede liga os nós (`enp0s3` nas nossas VMs; confira com `ip a`).
-   Conferir com `sudo kubectl get nodes` (3 nós `Ready`).
 
+    Nos outros dois:
+
+    O `--flannel-iface` diz qual placa de rede liga os nós (`enp0s3` nas nossas VMs; confira com `ip a`).
+    Conferir com `sudo kubectl get nodes` (3 nós `Ready`).
 2. **Operator do CloudNativePG** (uma vez, em qualquer nó):
    ```bash
-   sudo kubectl apply --server-side -f k8s/offline/cnpg-1.30.2.yaml
+    sudo kubectl apply --server-side -f k8s/offline/cnpg-1.30.2.yaml
    ```
-   É a cópia local do [manifest oficial](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml), com uma única diferença: `imagePullPolicy: IfNotPresent` no operator. O original usa `Always`, que, sem internet, impede o operator de subir mesmo com a imagem já baixada.
 
+    É a cópia local do [manifest oficial](https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/release-1.30/releases/cnpg-1.30.2.yaml), com uma única diferença: `imagePullPolicy: IfNotPresent` no operator. O original usa `Always`, que, sem internet, impede o operator de subir mesmo com a imagem já baixada.
 3. **MontBank** (o `apply` lê só os `.yaml`, em ordem):
    ```bash
-   sudo kubectl apply -f k8s/
-   sudo kubectl get pods -n montbank -o wide -w
+    sudo kubectl apply -f k8s/
+    sudo kubectl get pods -n montbank -o wide -w
    ```
-   Os serviços Java levam alguns minutos para subir com 1 CPU. Reinícios no começo são normais enquanto o banco e o RabbitMQ ainda não estão prontos.
-   Antes de aplicar, conferir o VIP no topo do `k8s/05-vip.yaml` (ver [IP virtual](#ip-virtual-kube-vip)).
 
+    Os serviços Java levam alguns minutos para subir com 1 CPU. Reinícios no começo são normais enquanto o banco e o RabbitMQ ainda não estão prontos.
+    Antes de aplicar, conferir o VIP no topo do `k8s/05-vip.yaml` (ver [IP virtual](#ip-virtual-kube-vip)).
+
+    **Cluster que já estava rodando com o RabbitMQ antigo** (Deployment com 1 réplica): o `apply` não troca um Deployment por um StatefulSet, então apagar o antigo antes:
+
+    As filas antigas (sem volume) são perdidas; os serviços as recriam sozinhos.
 4. **Em cada um dos 3 nós:**
    ```bash
-   sudo bash k8s/ha-cluster.sh
-   sudo bash k8s/pre-pull.sh
+    sudo bash k8s/ha-cluster.sh
+    sudo bash k8s/pre-pull.sh
    ```
 
 ### kubectl sem sudo
@@ -285,8 +286,8 @@ O VIP é definido em um único lugar: o ConfigMap `kube-vip-config`, no topo de 
 2. Escolher um endereço **da mesma rede**, **livre** e **fora da faixa do DHCP** (ex.: `.200`). Para confirmar que está livre: `ping -c 2 <ip>`.
 3. Alterar `address` e aplicar. O `rollout restart` é necessário porque o ConfigMap só é lido na inicialização do pod.
    ```bash
-   sudo kubectl apply -f k8s/05-vip.yaml
-   sudo kubectl -n kube-system rollout restart daemonset kube-vip
+    sudo kubectl apply -f k8s/05-vip.yaml
+    sudo kubectl -n kube-system rollout restart daemonset kube-vip
    ```
 4. Se o nome da interface mudar, alterar também `vip_interface` (e o `--flannel-iface` do k3s).
 
@@ -311,20 +312,33 @@ A queda de um nó que não é o líder não afeta o VIP.
 #### Cuidados
 
 - O VIP precisa pertencer à mesma rede dos nós; ao mudar de rede, ele deve ser trocado.
-- Em hotspot de celular, alguns aparelhos isolam os clientes entre si, e a bridge do VirtualBox sobre Wi-Fi pode interferir no ARP. **O VIP deve ser testado na rede da apresentação com antecedência.**
+- Em hotspot de celular, alguns aparelhos isolam os clientes entre si, e a bridge do VirtualBox sobre Wi-Fi pode interferir no ARP. **O VIP deve ser testado na rede em que o cluster vai rodar.**
 - O VIP também responde na porta 6443, mas o certificado do k3s não o inclui. Para usar `kubectl` pelo VIP, o k3s precisaria ser instalado com `--tls-san <vip>`. Isso não é necessário para a aplicação.
+
+### Como cada requisito é atendido
+
+| Requisito do projeto | Como é atendido | Onde |
+|----------------------|-----------------|------|
+| 3 máquinas, cada uma server (control plane, etcd e worker) | k3s com `--cluster-init` no nó 1 e `--server` nos outros dois; etcd embutido | [Subindo do zero](#subindo-do-zero), `setup-no.sh` |
+| Um único endereço (vIP) que responde com qualquer máquina desligada | kube-vip em modo ARP: um DaemonSet disputa um *lease* e o líder coloca o VIP na placa; se ele cai, outro nó assume (~16 s). A NodePort responde no VIP | `k8s/05-vip.yaml`, [IP virtual](#ip-virtual-kube-vip) |
+| Frontend, backend e banco (mais fila e e-mail) | frontend, gateway + 4 microsserviços, PostgreSQL, RabbitMQ e MailHog | `k8s/` |
+| 3 réplicas de cada componente, 1 por nó, garantido pela configuração | Deployments com `replicas: 3` e `topologySpreadConstraints` (`maxSkew: 1`, `DoNotSchedule`, chave `kubernetes.io/hostname`); banco e RabbitMQ com `podAntiAffinity` obrigatória por nó | `03-backend.yaml`, `04-frontend.yaml`, `02-infra.yaml`, `00-banco.yaml` |
+| 3 réplicas do banco com os mesmos dados | CloudNativePG: 1 primário e 2 réplicas por replicação em streaming, 1 delas síncrona (`dataDurability: required`), então uma transação confirmada já está em 2 nós | `00-banco.yaml` |
+| Dados anteriores à falha continuam lá, e o sistema grava com um nó fora | Cada instância tem seu volume. Se o primário cai, uma réplica é promovida e o Service `montbank-db-rw` passa a apontar para ela (~60–90 s) | `00-banco.yaml`, [Pool de conexões](#pool-de-conexões-com-o-banco) |
+| O usuário não perde o acesso quando uma máquina cai | As réplicas dos outros nós continuam atendendo; os pods do nó caído são recriados após ~90 s (60 s de *grace period* + 30 s de *toleration*) | [Tolerância à queda de um nó](#tolerância-à-queda-de-um-nó) |
 
 ### Tolerância à queda de um nó
 
 | Mecanismo | O que faz |
 |-----------|-----------|
-| Réplicas espalhadas | Os serviços com 2 réplicas usam `topologySpreadConstraints` com `DoNotSchedule`, então as réplicas nunca ficam no mesmo nó. `nodeTaintsPolicy: Honor` desconsidera o nó caído, e `matchLabelKeys: [pod-template-hash]` considera apenas os pods da versão atual durante um rollout. |
+| Réplicas espalhadas | Os serviços têm 3 réplicas e usam `topologySpreadConstraints` com `maxSkew: 1` e `DoNotSchedule`: com os 3 nós de pé, fica exatamente 1 réplica por nó. Com um nó fora, as réplicas dele são recriadas nos outros 2 (ficam 2 + 1), sem `Pending`. `nodeTaintsPolicy: Honor` desconsidera o nó caído, e `matchLabelKeys: [pod-template-hash]` considera apenas os pods da versão atual durante um rollout. |
+| RabbitMQ em cluster | StatefulSet com 3 réplicas, `podAntiAffinity` obrigatória por nó e 1 volume `local-path` por réplica. A política `ha-all` espelha as filas nos 3 nós, e `pause_minority` faz o nó isolado pausar. Com um nó fora, os outros 2 mantêm o cluster e o quórum, e o pod do nó caído reentra com seus dados quando o nó volta (não é recriado em outro nó). |
 | Realocação rápida | Por padrão, o Kubernetes aguarda 5 min para remover os pods de um nó indisponível. Todos os Deployments têm `tolerations` de 30 s. |
 | Banco replicado | O CloudNativePG mantém 1 primário e 2 réplicas, uma por nó. Na falha do primário, uma réplica é promovida e o Service `montbank-db-rw` passa a apontar para ela. Com 1 réplica síncrona, nenhuma transação confirmada é perdida. |
 | Pool de conexões | O pool dos serviços Java descarta conexões mortas e se reconecta ao novo primário sem reinício (ver [Pool de conexões com o banco](#pool-de-conexões-com-o-banco)). |
 | CoreDNS e operator do CNPG | O k3s cria o CoreDNS com 1 réplica, e o operator do CNPG também tem 1. Se o nó deles cai, o DNS do cluster e o failover do banco ficam indisponíveis por ~5 min. O `ha-cluster.sh` mantém 3 réplicas do CoreDNS e 2 do operator, com `podAntiAffinity` obrigatória por nó. Durante uma queda, a réplica excedente fica `Pending` até o nó voltar. O arquivo `coredns.yaml.skip` impede o k3s de desfazer a alteração ao reiniciar. |
 | IP virtual | O kube-vip migra o VIP para outro nó quando o líder cai (ver [IP virtual](#ip-virtual-kube-vip)). |
-| Imagens pré-carregadas | O `pre-pull.sh` evita que um pod recriado em outro nó precise baixar a imagem (o frontend tem ~850 MB) durante a demonstração. |
+| Imagens pré-carregadas | O `pre-pull.sh` evita que um pod recriado em outro nó precise baixar a imagem (o frontend tem ~850 MB) durante uma queda de nó. |
 
 Para simular uma falha, desligar uma VM e acompanhar a partir de outro nó:
 
@@ -360,7 +374,7 @@ HikariCP (em milissegundos):
 | `SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT` | 10000 | 30000 | Tempo máximo de espera por uma conexão do pool. |
 | `SPRING_DATASOURCE_HIKARI_VALIDATIONTIMEOUT` | 2000 | 5000 | Tempo máximo de validação de uma conexão. Deve ser menor que o `connectionTimeout`. |
 | `SPRING_DATASOURCE_HIKARI_MAXLIFETIME` | 300000 | 1800000 | Renova cada conexão a cada 5 min. Deve ser maior que o `keepaliveTime`. |
-| `SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE` | 5 | 10 | Suficiente para a carga da demonstração. Reduz as conexões no Postgres de 60 para 30 (3 serviços × 2 réplicas × 5) e o número de conexões a descartar num failover. |
+| `SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE` | 5 | 10 | Suficiente para a carga esperada. Limita as conexões no Postgres a 45 (3 serviços × 3 réplicas × 5; o limite padrão do Postgres é 100) e o número de conexões a descartar num failover. |
 
 Resultado: com o nó do primário derrubado, o login voltou a funcionar **sozinho em ~60–90 s**, sem reinício dos serviços. Esse tempo corresponde ao failover do CloudNativePG. Antes do ajuste, o login permanecia indisponível até os pods serem reiniciados.
 
@@ -451,7 +465,7 @@ No mesmo teste, todo comando `kubectl` exibia `WARN open /etc/rancher/k3s/config
 
 #### 8. Nós lentos para entrar e caindo na rede Wi-Fi
 
-Sintoma: nos notebooks, com as VMs em bridge sobre o Wi-Fi (hotspot e roteador doméstico), um dos nós demorava a entrar no cluster e, depois que o k3s subia, oscilava ou caía, mesmo trocando a ordem dos nós e a rede. O `ping` entre as VMs mostrava respostas duplicadas (`DUP!`), e o etcd registrava atrasos e trocas de líder durante a subida da aplicação.
+Sintoma: com as VMs em bridge sobre o Wi-Fi (hotspot e roteador doméstico), um dos nós demorava a entrar no cluster e, depois que o k3s subia, oscilava ou caía, mesmo trocando a ordem dos nós e a rede. O `ping` entre as VMs mostrava respostas duplicadas (`DUP!`), e o etcd registrava atrasos e trocas de líder durante a subida da aplicação.
 
 Causa: os tempos padrão do etcd (heartbeat de 100 ms e eleição de 1 s) foram pensados para rede cabeada. Em bridge sobre Wi-Fi, picos de latência e perdas de pacote acima de 1 s são comuns; o etcd interpreta o atraso como falha do líder e inicia uma eleição. Durante a eleição, a API do Kubernetes fica lenta, o kubelet atrasa o status do nó e o kube-vip deixa de renovar o lease. Com a carga de subir o banco e os serviços ao mesmo tempo, o efeito se repete em cadeia.
 
@@ -466,62 +480,67 @@ Correção, gravada pelo `setup-no.sh` no `config.yaml`:
 
 Custo: na queda real de um nó, o etcd leva até ~5 s para eleger outro líder (se o nó caído era o líder), o VIP migra em ~16 s, e os pods do nó caído são recriados após ~90 s (60 s de *grace period* + 30 s de toleration). As réplicas nos outros nós continuam atendendo nesse intervalo.
 
-Os parâmetros do etcd precisam ser iguais nos 3 nós, por isso a mudança só vale com o cluster refeito (`setup-no.sh --refazer` nos 3). Resultado: ainda não medido nos notebooks.
+Os parâmetros do etcd precisam ser iguais nos 3 nós, por isso a mudança só vale com o cluster refeito (`setup-no.sh --refazer` nos 3). A medição da recuperação com esses valores está em [TESTES-A-FAZER.md](TESTES-A-FAZER.md).
 
 Se o `ping` continuar com `DUP!` ou perda alta, o problema é a rede física, que esses ajustes não resolvem. Conferir se as 3 VMs têm MACs diferentes (`ip link show enp0s3`) e se o **Modo Promíscuo** da placa está em **Recusar** (Configurações → Rede → Avançado).
 
 ### Decisões e cuidados
 
 - **Os nomes dos Services são os mesmos do compose** (`user`, `transaction`, `cards`, `gateway`, `rabbitmq`, `mailhog`), porque estão fixos no `api-gateway/src/main/resources/application.yml` e no proxy do `frontend/package.json`. Não renomear.
-- **O frontend chama a API por caminho relativo (`/api/...`).** O dev server do React as repassa para `http://gateway:8081`, o que permite acessar a aplicação pelo IP de qualquer nó. O `DANGEROUSLY_DISABLE_HOST_CHECK=true` no `frontend/Dockerfile` evita o erro "Invalid Host header" quando se acessa por IP.
-- **Os serviços usam `montbank-db-rw`, não `postgres`.** É o Service do CloudNativePG que sempre aponta para o primário.
+- **O frontend chama a API por caminho relativo (**`/api/...`**).** O dev server do React as repassa para `http://gateway:8081`, o que permite acessar a aplicação pelo IP de qualquer nó. O `DANGEROUSLY_DISABLE_HOST_CHECK=true` no `frontend/Dockerfile` evita o erro "Invalid Host header" quando se acessa por IP.
+- **Os serviços usam** `montbank-db-rw`**, não** `postgres`**.** É o Service do CloudNativePG que sempre aponta para o primário.
 - **JVM:** `-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k`, para caber nos nós com pouca memória.
-- **O `email` não tem probes nem porta.** O ms-email não tem servidor web, só consome a fila, então uma probe na 8085 sempre falharia.
-- **O `email` pode ter 2 réplicas** porque consome uma fila com nome fixo (`email.sender.queue`). As duas réplicas dividem as mensagens, e cada e-mail sai uma vez só.
-- **Probes dos serviços Java são `tcpSocket`.** Nenhum serviço tem o actuator, então a probe só confere se a porta abriu. O frontend usa `httpGet` em `/`, porque a porta dele abre antes de o site estar pronto.
+- **O** `email` **não tem probes nem porta.** O ms-email não tem servidor web, só consome a fila, então uma probe na 8085 sempre falharia.
+- **O** `email` **pode ter 3 réplicas** porque consome uma fila com nome fixo (`email.sender.queue`). As réplicas dividem as mensagens, e cada e-mail sai uma vez só.
+- **RabbitMQ sem mudar o código Java.** Os serviços declaram filas clássicas e duráveis; a política `ha-all` (aplicada no `postStart` do pod) espelha todas elas nos 3 nós, em vez de exigir filas do tipo *quorum*.
+- **Probes dos serviços Java são** `tcpSocket`**.** Nenhum serviço tem o actuator, então a probe só confere se a porta abriu. O frontend usa `httpGet` em `/`, porque a porta dele abre antes de o site estar pronto.
 - **Requests de CPU baixos** (25m nos serviços, 10m no MailHog, 50m no Postgres) e sem limit de CPU. As VMs têm só 1 CPU e os pods usam ~2m. Com requests mais altos, não sobra CPU reservável para recriar os pods quando um nó cai.
 
 ### Limitações conhecidas
 
-- **RabbitMQ e MailHog têm 1 réplica.** Se o nó deles cai, ficam ~2–3 min fora, e o RabbitMQ (sem volume) perde as mensagens que estavam na fila.
+- **MailHog tem 3 réplicas independentes.** Cada uma guarda os e-mails na própria memória, então os e-mails se dividem entre elas e se perdem quando o pod reinicia. O Service web usa `sessionAffinity: ClientIP` para o navegador ver sempre a mesma caixa; para achar um e-mail que não aparece, abrir `http://<ip-de-outro-nó>:30025`. É uma ferramenta de desenvolvimento, não faz parte do fluxo do sistema.
+- **RabbitMQ usa filas espelhadas (**`ha-mode`**)**, recurso que a série 3.x ainda suporta, mas que está obsoleto. A imagem `rabbitmq:3-management` não deve ser trocada por uma 4.x sem migrar para filas *quorum*.
+- **O pod do RabbitMQ de um nó caído não é recriado em outro nó** (o volume é preso ao nó). Os outros 2 seguem atendendo.
+- **Depois que um nó volta, os pods dos Deployments não voltam sozinhos para ele** (ficam 2 + 1). Para redistribuir: `kubectl rollout restart deployment -n montbank`.
 - **A migração do VIP leva alguns segundos** quando o nó líder cai (~16 s com o lease atual de 15 s). Durante esse intervalo, o acesso pelo VIP fica indisponível.
 - **O VIP depende da rede** e precisa ser trocado manualmente quando a rede muda (ver [Trocando o VIP](#trocando-o-vip)). Não há Ingress.
 - **O failover do banco leva ~60–90 s** até o login voltar a funcionar, que é o tempo de detecção e promoção do CloudNativePG.
 - **O frontend roda o dev server do React,** que é pesado (~350 MB por réplica, medido). Um build estático com nginx usaria bem menos.
-- **As senhas estão em texto no YAML,** e o token do cluster está fixo no `setup-no.sh`. Aceitável em um trabalho acadêmico, mas inadequado para produção.
+- **As senhas estão em texto no YAML,** e o token do cluster está fixo no `setup-no.sh`. Inadequado para produção.
 - **Um cluster não sobrevive à troca de IPs dos nós,** porque o etcd grava os endereços. Com IPs novos, o cluster é refeito com `setup-no.sh --refazer`, e o banco recomeça vazio.
-- **`POST /api/auth/register` devolve o hash da senha** na resposta (ms-user).
-- **`postgres/Dockerfile` e `RabbitMQ/Dockerfile` não são usados** nem pelo compose nem pelo cluster.
+- `POST /api/auth/register` **devolve o hash da senha** na resposta (ms-user).
+- `postgres/Dockerfile` **e** `RabbitMQ/Dockerfile` **não são usados** nem pelo compose nem pelo cluster.
 
-## Levando para os notebooks
+## Cluster a partir da VM modelo
 
-Na apresentação, cada integrante executa uma VM no próprio notebook, em rede bridge sobre o hotspot de um celular. As três VMs vêm do mesmo arquivo `.ova`, gerado a partir de um clone da `k8s-3`, que já tem Ubuntu, k3s e todas as imagens. **Nada é baixado da internet**: o `setup-no.sh` define se a VM é o nó 1, 2 ou 3 e monta o cluster offline.
+Cada nó é uma VM em uma máquina física diferente, em rede bridge. As três VMs vêm do mesmo arquivo `.ova`, gerado a partir de um clone da `k8s-3`, que já tem Ubuntu, k3s e todas as imagens. **Nada é baixado da internet**: o `setup-no.sh` define se a VM é o nó 1, 2 ou 3 e monta o cluster offline.
 
-| Onde | Quando | O quê |
-|------|--------|-------|
-| Desktop | uma vez | [Gerar o `.ova`](#1-gerando-o-modelo-no-desktop) a partir de um clone da `k8s-3` |
-| Desktop | antes da apresentação | [Testar o `.ova`](#testando-o-modelo-no-desktop) importando-o 3 vezes |
-| Cada notebook | na apresentação | [Importar](#2-importando-em-cada-notebook) o `.ova` e [rodar o setup](#4-rodando-o-setup) |
+| Onde                    | Quando                | O quê                                                                                     |
+| ----------------------- | --------------------- | ----------------------------------------------------------------------------------------- |
+| Máquina de preparo      | uma vez               | [Gerar o](#1-gerando-o-modelo-no-desktop) `.ova` a partir de um clone da `k8s-3`          |
+| Máquina de preparo      | opcional              | [Testar o](#testando-o-modelo-no-desktop) `.ova` importando-o 3 vezes                     |
+| Cada máquina do cluster | na instalação         | [Importar](#2-importando-em-cada-máquina) o `.ova` e [rodar o setup](#4-rodando-o-setup) |
 
 ### 1. Gerando o modelo no desktop
 
 As VMs atuais (`k8s-1`, `k8s-2`, `k8s-3`) são preservadas como backup. Nenhum passo abaixo apaga ou altera essas VMs: tudo que é destrutivo acontece no clone. **A ordem importa.**
 
-1. **Trazer o repositório para a `k8s-3`** (cluster ligado, com internet). O `.ova` leva o repositório que estiver na VM em `~/montbank-k8s`, então ele precisa estar na versão atual da branch `dev` (com as alterações já enviadas ao GitHub). Na `k8s-3`:
+1. **Trazer o repositório para a** `k8s-3` (cluster ligado, com internet). O `.ova` leva o repositório que estiver na VM em `~/montbank-k8s`, então ele precisa estar na versão atual da branch `dev` (com as alterações já enviadas ao GitHub). Na `k8s-3`:
    ```bash
-   cd ~
-   if [ -d montbank-k8s ]; then
-     git -C montbank-k8s pull                 # já clonado: atualiza
-   else
-     git clone -b dev https://github.com/LuizHenOliveira/montbank-k8s.git   # primeira vez
-   fi
-   cd ~/montbank-k8s
-   sudo bash k8s/pre-pull.sh          # baixa o que faltar
-   sudo bash k8s/pre-pull.sh --check  # deve terminar com "todas as N imagens estão no nó"
+    cd ~
+    if [ -d montbank-k8s ]; then
+      git -C montbank-k8s pull                 # já clonado: atualiza
+    else
+      git clone -b dev https://github.com/LuizHenOliveira/montbank-k8s.git   # primeira vez
+    fi
+    cd ~/montbank-k8s
+    sudo bash k8s/pre-pull.sh          # baixa o que faltar
+    sudo bash k8s/pre-pull.sh --check  # deve terminar com "todas as N imagens estão no nó"
    ```
-   Se o `git` não estiver instalado: `sudo apt install -y git`. O clone via git também garante que os scripts chegam com final de linha LF. Copiados do Windows com `scp`, eles podem vir com CRLF e falhar no bash.
-   O `--check` precisa do cluster rodando, porque lê dos manifests do k3s a lista das imagens do sistema (CoreDNS, local-path, metrics-server, pause).
-2. **Desligar a `k8s-3`**: `sudo poweroff`. As outras duas podem continuar ligadas.
+
+    Se o `git` não estiver instalado: `sudo apt install -y git`. O clone via git também garante que os scripts chegam com final de linha LF. Copiados do Windows com `scp`, eles podem vir com CRLF e falhar no bash.
+    O `--check` precisa do cluster rodando, porque lê dos manifests do k3s a lista das imagens do sistema (CoreDNS, local-path, metrics-server, pause).
+2. **Desligar a** `k8s-3`: `sudo poweroff`. As outras duas podem continuar ligadas.
 3. **Clone completo.** No VirtualBox: `k8s-3` → Clonar.
    - Nome: `montbank-modelo`.
    - Política de endereço MAC: **gerar novos endereços MAC para todas as placas de rede**.
@@ -529,26 +548,27 @@ As VMs atuais (`k8s-1`, `k8s-2`, `k8s-3`) são preservadas como backup. Nenhum p
 4. **Desconectar o cabo do clone antes de ligá-lo**: Configurações → Rede → Avançado → desmarcar **Cabo conectado**. O clone liga com o k3s e a identidade do etcd da `k8s-3` e, com rede, tentaria entrar no cluster de backup.
 5. **Ligar o clone e limpar.** No console da VM:
    ```bash
-   rm -rf ~/k8s                       # cópia antiga feita com scp, para não ser usada por engano
-   cd ~/montbank-k8s
-   sudo bash k8s/limpar-modelo.sh     # pede para digitar LIMPAR
-   sudo poweroff
+    rm -rf ~/k8s                       # cópia antiga feita com scp, para não ser usada por engano
+    cd ~/montbank-k8s
+    sudo bash k8s/limpar-modelo.sh     # pede para digitar LIMPAR
+    sudo poweroff
    ```
-   O `rm -rf ~/k8s` é feito no clone, não na `k8s-3`, que continua com a cópia antiga como estava.
-   O script para o k3s e o desabilita no boot. Ele apaga o estado do cluster (etcd, certificados, token, volumes do local-path, kubeconfig, `config.yaml` e node-password), mas mantém o binário do k3s e as imagens do containerd. Também zera o `machine-id` e apaga as chaves SSH, para que cada VM importada gere as suas no primeiro boot.
+
+    O `rm -rf ~/k8s` é feito no clone, não na `k8s-3`, que continua com a cópia antiga como estava.
+    O script para o k3s e o desabilita no boot. Ele apaga o estado do cluster (etcd, certificados, token, volumes do local-path, kubeconfig, `config.yaml` e node-password), mas mantém o binário do k3s e as imagens do containerd. Também zera o `machine-id` e apaga as chaves SSH, para que cada VM importada gere as suas no primeiro boot.
 6. **Reconectar o cabo** (marcar **Cabo conectado** de novo). Essa configuração vai junto no `.ova`.
-7. **Exportar.** Arquivo → Exportar appliance → `montbank-modelo`, com política de MAC **remover todos os endereços MAC**. O resultado é um único `montbank-modelo.ova`, que é copiado para os notebooks (por exemplo, em um pen drive).
+7. **Exportar.** Arquivo → Exportar appliance → `montbank-modelo`, com política de MAC **remover todos os endereços MAC**. O resultado é um único `montbank-modelo.ova`, que é copiado para cada máquina do cluster (por exemplo, em um pen drive).
 
-### 2. Importando em cada notebook
+### 2. Importando em cada máquina
 
-Requisitos: VirtualBox instalado, **pelo menos 8 GB de RAM** no notebook (a VM usa 4 GB) e conexão ao hotspot.
+Requisitos: VirtualBox instalado, **pelo menos 8 GB de RAM** na máquina (a VM usa 4 GB) e conexão à rede onde o cluster vai rodar.
 
 1. Arquivo → Importar appliance → `montbank-modelo.ova`:
    - política de MAC: **gerar novos endereços MAC para todas as placas de rede**;
    - memória: **4096 MB**;
    - CPUs: ver [Quantas CPUs usar](#quantas-cpus-usar).
-2. Configurações → Rede → Placa 1: **Placa em modo Bridge**, sobre a **placa Wi-Fi** do notebook, com **Cabo conectado** marcado.
-3. Ligar a VM e conferir com `ip a` se ela recebeu um IP da rede do hotspot.
+2. Configurações → Rede → Placa 1: **Placa em modo Bridge**, sobre a **placa de rede física** da máquina (Wi-Fi ou cabo), com **Cabo conectado** marcado.
+3. Ligar a VM e conferir com `ip a` se ela recebeu um IP da rede local.
 
 Como o `machine-id` foi zerado no modelo, cada VM gera um novo no primeiro boot e recebe um IP diferente do DHCP.
 
@@ -566,13 +586,13 @@ Para alterar com a VM desligada: `VBoxManage modifyvm <vm> --cpus 2` (ou 1).
 
 ### 3. Escolhendo o VIP
 
-O VIP tem que estar na mesma rede dos nós, livre e fora da faixa do DHCP do hotspot.
+O VIP tem que estar na mesma rede dos nós, livre e fora da faixa do DHCP da rede.
 
 1. Ver o IP do nó 1 com `ip a`, por exemplo `inet 192.168.43.57/24` → rede `192.168.43.0/24`.
 2. Escolher um endereço alto dessa rede, por exemplo `192.168.43.200`.
 3. Confirmar que ninguém responde nele: `ping -c 2 192.168.43.200`.
 
-O `setup-no.sh` recusa um VIP fora da rede do nó. **Hotspot de iPhone** usa a rede `172.20.10.0/28`, que tem só 14 endereços, todos sujeitos ao DHCP. Prefira um hotspot Android, que costuma usar uma rede `/24`.
+O `setup-no.sh` recusa um VIP fora da rede do nó. Redes pequenas, como a do hotspot de iPhone (`172.20.10.0/28`, só 14 endereços, todos sujeitos ao DHCP), não deixam espaço para um VIP fora do DHCP. Prefira uma rede `/24`.
 
 ### 4. Rodando o setup
 
@@ -601,18 +621,18 @@ O que o script faz:
   - aplica no próprio nó o label `node-role.kubernetes.io/worker=true`. O efeito é só visual: o `kubectl get nodes` passa a mostrar os papéis `control-plane,etcd,worker`, deixando explícito que os servers também executam a aplicação. O label não altera o agendamento;
   - cria o `coredns.yaml.skip`, que só pode ser criado depois que o CoreDNS existe.
 - Só no nó 1: grava o VIP e a placa no `05-vip.yaml` e aplica o operator do CNPG do arquivo local. Depois espera os 3 nós ficarem `Ready`, roda o `ha-cluster.sh` e só então aplica a `k8s/`. A espera evita dois problemas:
-  - com um único nó, o `topologySpreadConstraints` só enxerga um domínio, e as 2 réplicas de cada serviço ficariam no nó 1 (e lá continuariam depois da entrada dos outros);
+  - com um único nó, o `topologySpreadConstraints` só enxerga um domínio, e as réplicas de cada serviço ficariam todas no nó 1 (e lá continuariam depois da entrada dos outros);
   - com tudo subindo ao mesmo tempo em VMs de 1 CPU, o rollout do CoreDNS passava do tempo limite.
 - O `ha-cluster.sh` espera até 10 min pelos rollouts. Se estourar, apenas avisa, porque a alteração já foi aplicada e o rollout termina sozinho.
 - No fim, confere se todas as imagens estão no nó (`pre-pull.sh --check`).
 
 Depois, acompanhar com `bash k8s/status.sh` e abrir `http://<VIP>:30000`. Os serviços Java levam alguns minutos para subir.
 
-O banco começa vazio. Os usuários são cadastrados ao vivo na demonstração (ver [Roteiro da demo](#roteiro-da-demo)).
+O banco começa vazio. Os usuários são cadastrados pela própria aplicação (ver [Testando a tolerância a falhas](#testando-a-tolerância-a-falhas)).
 
 ### 5. Se os IPs mudarem
 
-O etcd grava o IP de cada nó, então um cluster não sobrevive à troca de IPs (por exemplo, se o hotspot distribuir endereços diferentes no dia seguinte). Nesse caso, o cluster é refeito do zero nos 3 nós, na mesma ordem, com `--refazer`:
+O etcd grava o IP de cada nó, então um cluster não sobrevive à troca de IPs (por exemplo, se o DHCP distribuir endereços diferentes). Nesse caso, o cluster é refeito do zero nos 3 nós, na mesma ordem, com `--refazer`:
 
 ```bash
 sudo bash k8s/setup-no.sh 1 --vip <vip> --refazer
@@ -626,23 +646,23 @@ O `--refazer` apaga apenas o estado do cluster (as imagens ficam), e o banco rec
 
 | Sintoma | Causa provável | O que fazer |
 |---------|----------------|-------------|
-| `sem rota padrão` | VM sem IP | Conferir a bridge na placa Wi-Fi e o "Cabo conectado"; `ip a` |
+| `sem rota padrão` | VM sem IP | Conferir a bridge na placa de rede e o "Cabo conectado"; `ip a` |
 | Duas VMs com o mesmo IP | MAC repetido na importação | Reimportar com "gerar novos endereços MAC" |
-| `o nó 1 não respondeu` | Setup do nó 1 não rodou, ou o hotspot isola os aparelhos | Testar `ping <ip-do-nó-1>` entre as VMs; sem ping, trocar de hotspot |
-| `relógio ... diferente do nó 1` | Hora dos notebooks diferente | Ativar o horário automático no Windows, reiniciar a VM e rodar de novo |
+| `o nó 1 não respondeu` | Setup do nó 1 não rodou, ou a rede isola os aparelhos | Testar `ping <ip-do-nó-1>` entre as VMs; sem ping, trocar de rede |
+| `relógio ... diferente do nó 1` | Hora das máquinas diferente | Ativar o horário automático no Windows, reiniciar a VM e rodar de novo |
 | Nó não fica `Ready` | Erro do k3s | `sudo journalctl -u k3s -n 50` |
 | Pod em `ErrImagePull` / `ImagePullBackOff` | Imagem faltando no nó | `sudo bash k8s/pre-pull.sh --check`; com internet, `sudo bash k8s/pre-pull.sh` |
-| VIP não responde, mas o IP dos nós sim | Hotspot ou bridge Wi-Fi bloqueando o ARP do VIP | Usar `http://<ip-de-um-nó>:30000` como plano B |
+| VIP não responde, mas o IP dos nós sim | Rede ou bridge Wi-Fi bloqueando o ARP do VIP | Usar `http://<ip-de-um-nó>:30000` como plano B |
 | `status.sh` mostra CoreDNS com 1 réplica | `ha-cluster.sh` não rodou | `sudo bash k8s/ha-cluster.sh` em qualquer nó |
 | `ping` entre as VMs com `DUP!`, perda ou tempos altos | MAC repetido, Modo Promíscuo liberado ou Wi-Fi instável | Comparar `ip link show enp0s3` nas 3 VMs; Modo Promíscuo em **Recusar**; testar outra rede ([problema 8](#8-nós-lentos-para-entrar-e-caindo-na-rede-wi-fi)) |
 | `já existe um cluster neste nó` | Setup já rodou nesta VM | Rodar de novo com `--refazer` (nos 3 nós, se os IPs mudaram) |
 
 ### Testando o modelo no desktop
 
-Antes de levar para os notebooks, o `.ova` é validado no desktop, importado 3 vezes.
+O `.ova` pode ser validado em uma única máquina, importado 3 vezes.
 
 1. **Desligar as VMs de backup** (`k8s-1`, `k8s-2`, `k8s-3`) e mantê-las desligadas durante o teste, para não haver IP, VIP ou hostname repetido na rede. Nenhum script é executado nelas.
-2. **Importar o `.ova` 3 vezes** com os nomes `teste-1`, `teste-2` e `teste-3` (diferentes dos backups) e **gerar novos endereços MAC** em cada importação.
+2. **Importar o** `.ova` **3 vezes** com os nomes `teste-1`, `teste-2` e `teste-3` (diferentes dos backups) e **gerar novos endereços MAC** em cada importação.
 3. **Rede em bridge** na placa do desktop e **1 CPU** por VM (o desktop usa Hyper-V).
 4. **Ligar as 3** e conferir com `ip a` que cada uma recebeu um IP diferente.
 5. **Rodar o setup** na ordem da [tabela](#4-rodando-o-setup), com um VIP livre da rede do desktop (por exemplo, `192.168.1.200`, livre com os backups desligados).
@@ -650,44 +670,43 @@ Antes de levar para os notebooks, o `.ova` é validado no desktop, importado 3 v
    - `bash k8s/status.sh`: 3 nós `Ready`, réplicas em nós diferentes, VIP com dono, um primário;
    - `sudo bash k8s/pre-pull.sh --check` em cada VM: todas as imagens presentes;
    - `http://192.168.1.200:30000` abre, e o cadastro e a transação funcionam;
-   - desligar a VM que detém o VIP (`VBoxManage controlvm teste-N poweroff`): ~12 s de indisponibilidade.
+   - desligar a VM que detém o VIP (`VBoxManage controlvm teste-N poweroff`): ~16 s de indisponibilidade.
 7. **Testar sem internet (recomendado):** desconectar o cabo de internet do roteador, mantendo a rede local, e repetir os passos 5 e 6 com `--refazer`.
 8. **Ao final:** remover as VMs `teste-N` (Remover → Apagar todos os arquivos), apenas elas. Os backups podem ser religados.
 
-## Roteiro da demo
+## Testando a tolerância a falhas
 
-### Antes de começar
+### Preparação
 
-- As 3 VMs ligadas e o `status.sh` mostrando tudo `ok`, cada réplica em um nó.
+- As 3 VMs ligadas e o `status.sh` mostrando `Ok 1/1` em todas as células, uma réplica de cada serviço por nó.
 - No navegador: `http://<VIP>:30000` (aplicação) e `http://<VIP>:30025` (MailHog).
-- Em um notebook, um terminal com `bash k8s/status.sh`.
+- Em um nó, um terminal com `bash k8s/status.sh`.
 - Em outra máquina da rede, o monitor de disponibilidade:
   ```bash
   while true; do echo "$(date +%T) $(curl -s -o /dev/null -m 2 -w '%{http_code}' http://<VIP>:30000)"; sleep 1; done
   ```
 
-### Sequência
+### Passos
 
-1. **O cluster.** `kubectl get nodes -o wide` e o `status.sh`: 3 nós (todos control-plane com etcd), as 2 réplicas de cada serviço em nós diferentes, o nó que detém o VIP e o primário do banco.
+1. **O cluster.** `kubectl get nodes -o wide` e o `status.sh`: 3 nós (todos control-plane com etcd), as 3 réplicas de cada serviço em nós diferentes (`kubectl get pods -n montbank -o wide`), o nó que detém o VIP e o primário do banco. O `status.sh` mostra `Ok 1/1` em cada célula (pods prontos / pods totais daquele serviço no nó).
 2. **A aplicação.** O banco começa vazio. Cadastrar 2 usuários, um para enviar e outro para receber. Digitar o CPF só com números. Cada usuário novo começa com R$ 50.
-
    | Usuário | Nome | CPF | E-mail |
-   |---------|------|-----|--------|
-   | Remetente | Ana Teste | `12345678909` | `ana@teste.com` |
-   | Destinatário | Bruno Teste | `11144477735` | `bruno@teste.com` |
-   | Reserva | — | `52998224725` | — |
-   | Reserva | — | `98765432100` | — |
+    |---------|------|-----|--------|
+    | Remetente | Ana Teste | `12345678909` | `ana@teste.com` |
+    | Destinatário | Bruno Teste | `11144477735` | `bruno@teste.com` |
+    | Reserva | — | `52998224725` | — |
+    | Reserva | — | `98765432100` | — |
 
-   Mostrar o e-mail de boas-vindas no MailHog. Entrar como Ana e transferir R$ 10 para `bruno@teste.com` (a transação identifica o destinatário pelo e-mail). Entrar como Bruno e mostrar o saldo de R$ 60.
-3. **Queda do nó com o VIP.** Ver no `status.sh` qual nó tem `+VIP` e desligar essa VM (Fechar → Desligar a máquina, ou `VBoxManage controlvm <vm> poweroff`). **Esperado:** ~12 s sem resposta no monitor, depois `200`. O `status.sh` mostra o VIP em outro nó e, após ~30 s, os pods do nó caído sendo recriados nos outros.
+    Conferir o e-mail de boas-vindas no MailHog (como cada réplica guarda os próprios e-mails, se ele não aparecer, abrir a porta `30025` no IP de outro nó). Entrar como Ana e transferir R$ 10 para `bruno@teste.com` (a transação identifica o destinatário pelo e-mail). Entrar como Bruno e conferir o saldo de R$ 60.
+3. **Queda do nó com o VIP.** Ver no `status.sh` qual nó tem `+VIP` e desligar essa VM (Fechar → Desligar a máquina, ou `VBoxManage controlvm <vm> poweroff`). **Esperado:** ~16 s sem resposta no monitor, depois `200`. O `status.sh` mostra o VIP em outro nó, a coluna do nó caído como `FORA` e, após ~90 s, os pods dele recriados nos outros dois (um nó passa a ter 2 réplicas do mesmo serviço). O RabbitMQ e o banco ficam com 2 de 3, porque seus volumes são presos ao nó.
 4. **Religar o nó.** Ligar a VM e aguardar ficar `Ready` (1–2 min). **Esperar o nó voltar antes de derrubar outro**: com dois nós fora, o cluster perde o quórum (ver abaixo).
-5. **Queda do nó com o primário do banco.** Ver no `status.sh` onde está o `PRIMARIO` e desligar essa VM. **Esperado:** o site continua no ar; login e transações voltam sozinhos em **~60–90 s**, o tempo do failover do CloudNativePG. O `status.sh` mostra outra instância como `PRIMARIO`. Entrar como Bruno: o saldo continua R$ 60, porque a réplica síncrona garante que nenhuma transação confirmada se perde.
+5. **Queda do nó com o primário do banco.** Ver no `status.sh` onde está o `PRIM` e desligar essa VM. **Esperado:** o site continua no ar; login e transações voltam sozinhos em **~60–90 s**, o tempo do failover do CloudNativePG. O `status.sh` mostra outra instância como `PRIM`. Entrar como Bruno: o saldo continua R$ 60, porque a réplica síncrona garante que nenhuma transação confirmada se perde.
 6. **Reequilibrar.** Religar o nó. Os pods não voltam sozinhos para ele. Para redistribuir, sem indisponibilidade:
    ```bash
-   kubectl rollout restart deployment -n montbank
+    kubectl rollout restart deployment -n montbank
    ```
 
-### Se for pedido para derrubar um segundo nó
+### Queda de um segundo nó
 
 O comportamento esperado de um cluster de 3 nós é tolerar **uma** falha. Com dois nós fora:
 
@@ -711,6 +730,6 @@ O comportamento esperado de um cluster de 3 nós é tolerar **uma** falha. Com d
 - [x] Pool de conexões resiliente ao failover do banco
 - [x] Espalhamento de réplicas preservado após `rollout restart` (`matchLabelKeys`)
 - [x] VM modelo (`.ova`) com setup offline (`limpar-modelo.sh`, `setup-no.sh`, `status.sh`), testada no desktop com 3 importações
-- [ ] Levar o cluster para os notebooks (um nó por integrante, rede em bridge) e testar o VIP no hotspot
+- [ ] Validar o cluster em máquinas físicas separadas, em rede bridge (ver [TESTES-A-FAZER.md](TESTES-A-FAZER.md))
 - [ ] Frontend com build estático (nginx)
 
