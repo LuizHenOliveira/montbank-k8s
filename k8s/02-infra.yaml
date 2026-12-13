@@ -48,6 +48,7 @@ spec:
     spec:
       securityContext:
         fsGroup: 999
+        fsGroupChangePolicy: OnRootMismatch
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -57,6 +58,11 @@ spec:
       containers:
         - name: rabbitmq
           image: rabbitmq:3-management
+          # o fsGroup deixa o .erlang.cookie com permissão de grupo; o Erlang exige só o dono
+          command:
+            - /bin/sh
+            - -c
+            - chmod 600 /var/lib/rabbitmq/.erlang.cookie 2>/dev/null; exec docker-entrypoint.sh rabbitmq-server
           env:
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
