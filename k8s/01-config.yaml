@@ -27,4 +27,5 @@ type: Opaque
 stringData:
   RABBITMQ_USER: guest
   RABBITMQ_PASS: guest
-  RABBITMQ_ERLANG_COOKIE: montbank-erlang-cookie-dev  JWT_SECRET: montbank-dev-secret-key-local-only
+  RABBITMQ_ERLANG_COOKIE: montbank-erlang-cookie-dev
+  JWT_SECRET: montbank-dev-secret-key-local-only

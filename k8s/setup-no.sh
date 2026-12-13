@@ -195,9 +195,11 @@ if (( N == 1 )); then
   bash "$DIR/ha-cluster.sh"
 
   step "aplicando a k8s/"
-  # o webhook do CNPG pode levar alguns segundos depois do rollout
+  # o webhook do CNPG só responde depois que um pod do operator fica pronto
+  webhook_ready() { [[ -n $($KUBECTL -n cnpg-system get endpoints cnpg-webhook-service -o jsonpath='{.subsets[*].addresses[*].ip}') ]]; }
+  wait_for 600 "esperando o webhook do CNPG" webhook_ready || echo "   AVISO: o webhook do CNPG ainda não tem pod pronto"
   apply_app() { $KUBECTL apply -f "$DIR/"; }
-  wait_for 180 "webhook do CNPG ainda não respondeu, tentando de novo" apply_app || die "falhou: sudo k3s kubectl apply -f $DIR/"
+  wait_for 600 "webhook do CNPG ainda não respondeu, tentando de novo" apply_app || die "falhou: sudo k3s kubectl apply -f $DIR/"
   echo "   aplicado"
 fi
 
