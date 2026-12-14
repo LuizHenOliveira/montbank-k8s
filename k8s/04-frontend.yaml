@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: montbank
+  labels: {app: frontend}
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: frontend}
+  template:
+    metadata:
+      labels: {app: frontend}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor  # ignora nó caído
+          matchLabelKeys: [pod-template-hash]  # conta só os pods da versão nova do rollout
+          labelSelector:
+            matchLabels: {app: frontend}
+      tolerations:  # realoca em 30 s (padrão: 5 min)
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+      containers:
+        - name: frontend
+          image: luihnoliv/montbank-frontend:1.1
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: {cpu: 25m, memory: 300Mi}
+            limits: {memory: 1Gi}
+          # httpGet: a porta abre antes do dev server terminar de compilar
+          startupProbe:
+            httpGet: {path: /, port: 8080}
+            timeoutSeconds: 3
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /, port: 8080}
+            timeoutSeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /, port: 8080}
+            timeoutSeconds: 3
+            periodSeconds: 10
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: montbank
+spec:
+  type: NodePort
+  selector: {app: frontend}
+  ports:
+    - {port: 8080, targetPort: 8080, nodePort: 30000}

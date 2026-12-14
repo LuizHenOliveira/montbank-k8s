@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: montbank-config
+  namespace: montbank
+data:
+  # -rw = primário. Timeouts do driver em segundos (valores explicados no README)
+  SPRING_DATASOURCE_URL: "jdbc:postgresql://montbank-db-rw:5432/montbank?connectTimeout=5&socketTimeout=15&tcpKeepAlive=true"
+  # Hikari, em ms: descarta rápido as conexões mortas pro primário antigo após failover
+  SPRING_DATASOURCE_HIKARI_KEEPALIVETIME: "30000"
+  SPRING_DATASOURCE_HIKARI_CONNECTIONTIMEOUT: "10000"
+  SPRING_DATASOURCE_HIKARI_VALIDATIONTIMEOUT: "2000"
+  SPRING_DATASOURCE_HIKARI_MAXLIFETIME: "300000"
+  SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "5"
+  SPRING_JPA_HIBERNATE_DDL_AUTO: update
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_PORT: "5672"
+  JWT_EXPIRATION: "86400000"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: montbank-secrets
+  namespace: montbank
+type: Opaque
+stringData:
+  RABBITMQ_USER: guest
+  RABBITMQ_PASS: guest
+  RABBITMQ_ERLANG_COOKIE: montbank-erlang-cookie-dev
+  JWT_SECRET: montbank-dev-secret-key-local-only
